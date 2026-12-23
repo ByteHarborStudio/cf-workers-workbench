@@ -1,28 +1,27 @@
-# CF Workers Workbench - R04.1 isolated Go + Wails candidate
+# CF Workers Workbench R04.2 — Go + Wails test candidate
 
-## Current scope
-- Reuses R04 desktop read-only account/Worker/version/KV management, preflight and account-scoped journal.
-- Adds optional local runtime check, available before account connection. Runs generated JS in a separately installed official workerd executable on loopback, verifies HTTP 200 and a unique response marker, and cleans up its subprocess and temporary files. It does not access Cloudflare, and workerd is not bundled.
-- Migrates the release controller and existing isolated Worker versions/deployments contract to Go. Durable SQLite write intent, plan digest and expiry, separate cross-process lock, baseline checks, strict binding inheritance, exact marker recovery, rollback to previously verified versions, and no automatic replay of uncertain writes.
-- Cloud writes are NOT bound to the desktop UI. Real permission/cost/isolation evidence, first creation, actual API integration, and genuine Cloudflare account acceptance remain unfinished. The candidate adapter generates an isolated health Worker only, not arbitrary customer projects.
+## Product changes
+- Local Worker project workspace: create a draft, edit/import one UTF-8 JavaScript module, choose compatibility date, explicitly save to local SQLite, reopen and revise. Stale revisions cannot overwrite newer edits.
+- Genuine optional workerd preview: execute the saved source on loopback, once per explicit user confirmation, show the HTTP status and bounded response. The child process receives no API credentials or proxy environment. User code can make its own network requests. Workerd is not bundled; no Cloudflare account is required.
+- Cloud release plan: freezes the saved source SHA256, revision, compatibility date, target account and Worker, and reports the actual observed deployment baseline. Create/update/unknown classification and blockers are visible. No cloud mutation is enabled.
+- Reconciles API list shapes against the current official cloudflare-go SDK: workers/script.go uses a single page; workers/scriptversion.go and workers/scriptdeployment.go return paginated lists. Supports both direct result arrays and earlier wrapped deployment/version responses. No repeated unsupported Worker script pagination.
+- R04.1 durable isolated release controller remains in source with tests; ordinary source upload, first cloud creation, live authorization/cost/ownership verification, and enabling writes remain unfinished.
 
-## Build locally
-Requires Go, Node/npm for building and Windows WebView2 for desktop runtime. An optional installed workerd is only needed for real local runtime tests.
-- Use Build-Dev.ps1 in PowerShell.
-- With cached dependencies, use Build-Dev.ps1 -Offline -WorkerdPath <absolute path to official workerd.exe>.
-- Standard Go production build embeds frontend/dist, avoiding the previous Wails CLI type generator compatibility problem.
-- Output: build/bin/CFWorkersWorkbench-R04.1-preview.exe.
-- Start-R04.1-Test.cmd explicitly uses build/portable-data for isolation. Normal EXE launch uses a separate R04.1 directory in the user's application configuration directory.
-- To exercise the actual EXE backend without using the UI, run the executable with --self-test <absolute workerd path> <new absolute report path>. The report path must not exist.
+## Build and run
+- Go, npm and Windows WebView2 required for development/desktop. The Wails frontend is embedded in a standard Go production EXE.
+- Run Build-Dev.ps1. With already available dependencies, use -Offline and optionally -WorkerdPath <absolute official workerd executable>.
+- Windows output build/bin/CFWorkersWorkbench-R04.2-preview.exe. Start-R04.2-Test.cmd selects a separate portable data directory.
+- Normal launch uses the R04.2 per-user config directory; no earlier database is touched.
+- EXE --self-test <absolute workerd path> <new report file path> exercises actual compiled Go authorization, local draft and runtime methods without requiring the desktop renderer.
 
-## 2026-12-23 verified results
-- TypeScript type checking and Vite build passed.
-- Eleven top-level Go tests passed (plus three recovery subtests). The API control plane transport is simulated.
-- Real workerd ran each generated multipart script in a local v1 -> v2 -> v1 cycle; all health requests returned HTTP 200 and matched their expected markers.
-- Compiled actual Windows x64 portable executable: 15,009,280 bytes (about 14.31 MiB), SHA256 EA3AF3177738432A3DA9ED5431ECA29510C02799698797C880B2AE2D0C0E090C.
-- Final compiled EXE self-test exit 0: HTTP 200, unique marker matched, 138 ms; invalid token and unauthenticated reads rejected.
-- During desktop startup under the managed test environment, the default AppData write was denied. Explicit portable data path resolved that write error and WebView2 reported environment creation, but WebView2 subprocesses still reported failures. This is an unresolved UI runtime validation, not a verified desktop interaction. No WebView2 security settings were disabled.
-- Original R04 and main branches remain unchanged. No real Cloudflare resource was written.
+## Verified on 2026-12-23
+- TypeScript and Vite production build passed.
+- 17 top-level Go tests passed, plus 3 recovery subtests. Includes persisted draft/revision handling, source hash/target checks, official single-page 60-item listing and array response shapes, write-intent recovery and actual local Worker executions. Cloud control plane responses are simulated.
+- Official installed workerd returned HTTP 201 and exact source body for user-draft preview, and HTTP 200 with correct markers on local publish/update/rollback cycle.
+- Final compiled Windows x64 executable 15,056,896 bytes (14.36 MiB), SHA256 0D536E5C6B6263A73C2400212D06DB4BD763BAA5C3B27489CABE02F06E5B23B8.
+- Actual final EXE exited 0 in self-test: invalid token rejected, unauthenticated reads blocked, local health HTTP 200 and exact marker (141 ms), draft save/reload true, draft preview HTTP 201 and matching response.
+- Managed desktop control is unavailable and R04.1 WebView2 child process reported renderer failures under that environment. Native desktop clicks remain unverified; no security settings changed to work around this.
+- Direct unauthenticated connection to api.cloudflare.com:443 failed (curl exit 7 / HTTP 000). No real Cloudflare resources have been written. Do not represent simulated REST or local workerd as live Cloudflare deployment.
 
 ## Next gate
-Verify the actual desktop UI under the normal user session; use a limited API token entered directly into the application for authorized read-only checks. Then validate the release API contract using only explicitly authorized, isolated test resources and confirmed limits before enabling writes. No production tokens or test-only success data in UI, Git or logs.
+Verify the desktop in a normal user session and the actual Cloudflare API network path. Enter an authorized limited API token into the application (never paste to chat); validate live read-only listing and an isolated test resource. Only after real explicit authorization and resource/cost checks, validate creation/activation/update/rollback and enable cloud writes. User-source deployment must preserve unrelated resources and never retry uncertain writes automatically.

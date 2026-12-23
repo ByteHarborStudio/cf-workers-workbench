@@ -5,15 +5,19 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/draft"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
@@ -24,9 +28,87 @@ var assets embed.FS
 
 type App struct {
 	service *workbench.Service
+	drafts  *draft.Store
 	ctx     context.Context
 	ui      context.Context
 	localMu sync.Mutex
+}
+
+func (a *App) appContext() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+func (a *App) ListDrafts() ([]draft.Summary, error)    { return a.drafts.List(a.appContext()) }
+func (a *App) GetDraft(id string) (draft.Draft, error) { return a.drafts.Get(a.appContext(), id) }
+func (a *App) SaveDraft(d draft.Draft) (draft.Draft, error) {
+	return a.drafts.Save(a.appContext(), d.ID, d.Revision, d.Name, d.Source, d.CompatibilityDate)
+}
+func (a *App) ImportWorker() (string, error) {
+	if a.ui == nil {
+		return "", fmt.Errorf("桌面文件选择器尚未就绪")
+	}
+	p, e := runtime.OpenFileDialog(a.ui, runtime.OpenDialogOptions{Title: "导入 JavaScript Worker 单模块", Filters: []runtime.FileFilter{{DisplayName: "JavaScript", Pattern: "*.js;*.mjs"}}})
+	if e != nil || p == "" {
+		return "", e
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	if ext != ".js" && ext != ".mjs" {
+		return "", fmt.Errorf("仅支持 .js 或 .mjs")
+	}
+	f, e := os.Open(p)
+	if e != nil {
+		return "", e
+	}
+	defer f.Close()
+	info, e := f.Stat()
+	if e != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("请选择普通 JavaScript 文件")
+	}
+	b, e := io.ReadAll(io.LimitReader(f, draft.MaxSource+1))
+	if e != nil {
+		return "", e
+	}
+	if len(b) > draft.MaxSource || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
+		return "", fmt.Errorf("文件非有效 UTF-8 或大于 512 KiB")
+	}
+	return string(b), nil
+}
+func (a *App) PreviewDraft(id string, revision int64, path string, confirmed bool) (localcheck.Preview, error) {
+	if !confirmed {
+		return localcheck.Preview{}, fmt.Errorf("请确认执行已保存的源码")
+	}
+	if !a.localMu.TryLock() {
+		return localcheck.Preview{}, fmt.Errorf("本地运行检查已在进行")
+	}
+	defer a.localMu.Unlock()
+	d, e := a.drafts.Get(a.appContext(), id)
+	if e != nil {
+		return localcheck.Preview{}, e
+	}
+	if d.Revision != revision {
+		return localcheck.Preview{}, fmt.Errorf("草稿已改变，请重新打开")
+	}
+	return localcheck.PreviewSource(a.appContext(), path, d.Source, d.CompatibilityDate)
+}
+func (a *App) PlanDraft(id string, revision int64) (draft.Plan, error) {
+	d, e := a.drafts.Get(a.appContext(), id)
+	if e != nil {
+		return draft.Plan{}, e
+	}
+	if d.Revision != revision {
+		return draft.Plan{}, fmt.Errorf("草稿已改变，请重新打开")
+	}
+	p, e := a.service.Preflight(d.Name)
+	if e != nil {
+		return draft.Plan{}, e
+	}
+	latest, e := a.drafts.Get(a.appContext(), id)
+	if e != nil || latest.Revision != revision {
+		return draft.Plan{}, fmt.Errorf("预检期间草稿已改变")
+	}
+	return draft.BuildPlan(d, p)
 }
 
 func (a *App) ChooseWorkerd() (string, error) {
@@ -67,7 +149,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		data = filepath.Join(config, "CFWorkersWorkbench-R04.1-Test")
+		data = filepath.Join(config, "CFWorkersWorkbench-R04.2-Test")
 	}
 	if !filepath.IsAbs(data) {
 		return fmt.Errorf("CFWORKBENCH_DATA_DIR must be an absolute directory")
@@ -77,11 +159,16 @@ func run() error {
 		return err
 	}
 	defer j.Close()
+	drafts, err := draft.Open(filepath.Join(data, "drafts.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer drafts.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), ctx: ctx}
+	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, ctx: ctx}
 	return wails.Run(&options.App{
-		Title: "CF Workers Workbench - R04.1 test",
+		Title: "CF Workers Workbench - R04.2 test",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
@@ -103,18 +190,37 @@ func main() {
 		_, authErr := self.Connect("test")
 		_, readErr := self.ListWorkers()
 		result, e := self.LocalCheck(os.Args[2])
+		database, dbErr := draft.Open(":memory:")
+		draftOK := false
+		previewStatus := 0
+		previewMatched := false
+		if dbErr == nil {
+			self.drafts = database
+			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R04.2 real draft',{status:201}); } };", CompatibilityDate: "2026-12-01"})
+			if saveErr == nil {
+				loaded, loadErr := self.GetDraft(d.ID)
+				draftOK = loadErr == nil && loaded == d
+				preview, previewErr := self.PreviewDraft(d.ID, d.Revision, os.Args[2], true)
+				previewStatus = preview.HTTPStatus
+				previewMatched = previewErr == nil && preview.Body == "R04.2 real draft" && previewStatus == 201
+			}
+			database.Close()
+		}
 		report := struct {
 			Result                     localcheck.Result `json:"result"`
 			InvalidTokenBlocked        bool              `json:"invalid_token_blocked"`
 			UnauthenticatedReadBlocked bool              `json:"unauthenticated_read_blocked"`
+			DraftSaveLoad              bool              `json:"draft_save_load"`
+			DraftPreviewStatus         int               `json:"draft_preview_http_status"`
+			DraftPreviewMatched        bool              `json:"draft_preview_matched"`
 			Error                      string            `json:"error,omitempty"`
-		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil}
+		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil, DraftSaveLoad: draftOK, DraftPreviewStatus: previewStatus, DraftPreviewMatched: previewMatched}
 		if e != nil {
 			report.Error = e.Error()
 		}
 		encodeErr := json.NewEncoder(f).Encode(report)
 		closeErr := f.Close()
-		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked {
+		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked || !draftOK || !previewMatched {
 			os.Exit(1)
 		}
 		return

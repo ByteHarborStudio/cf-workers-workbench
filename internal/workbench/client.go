@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
 	"io"
 	"net/http"
 	"regexp"
@@ -152,9 +153,23 @@ func (c *Client) workers(ctx context.Context, token, account string) (WorkerList
 		ID       string `json:"id"`
 		Modified string `json:"modified_on"`
 	}
-	list, complete, e := pages[rawWorker](ctx, c, token, "/accounts/"+account+"/workers/scripts")
+	// The official script-list API is a SinglePage result, unlike accounts/KV.
+	// Sending unsupported pagination and replaying a full list can mark it
+	// incomplete or create duplicates.
+	b, e := c.get(ctx, token, "/accounts/"+account+"/workers/scripts")
 	if e != nil {
 		return WorkerList{}, e
+	}
+	list, e := cfshape.List[rawWorker](b.Result, "")
+	if e != nil {
+		return WorkerList{}, errors.New("Worker 列表结构不匹配")
+	}
+	complete := true
+	if b.ResultInfo.TotalPages != nil && (*b.ResultInfo.TotalPages > 1 || *b.ResultInfo.TotalPages < 0) {
+		complete = false
+	}
+	if b.ResultInfo.TotalCount != nil && *b.ResultInfo.TotalCount != len(list) {
+		complete = false
 	}
 	items := make([]Worker, 0, len(list))
 	seen := map[string]bool{}
@@ -217,19 +232,18 @@ func (c *Client) deployment(ctx context.Context, token, account, name string) (*
 		ID         string   `json:"version_id"`
 		Percentage *float64 `json:"percentage"`
 	}
-	v, e := decode[struct {
-		Deployments []struct {
-			ID       string       `json:"id"`
-			Versions []rawVersion `json:"versions"`
-		} `json:"deployments"`
-	}](b.Result)
-	if e != nil || v.Deployments == nil {
+	type rawDeployment struct {
+		ID       string       `json:"id"`
+		Versions []rawVersion `json:"versions"`
+	}
+	rows, e := cfshape.List[rawDeployment](b.Result, "deployments")
+	if e != nil {
 		return nil, errors.New("部署结构不匹配")
 	}
-	if len(v.Deployments) == 0 {
+	if len(rows) == 0 {
 		return nil, nil
 	}
-	d := v.Deployments[0]
+	d := rows[0]
 	if d.ID == "" || d.Versions == nil {
 		return nil, errors.New("部署结构缺失")
 	}

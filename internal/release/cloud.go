@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -76,19 +77,18 @@ func (a *CloudAdapter) Current(ctx context.Context) (Deployment, error) {
 	if err != nil {
 		return Deployment{}, err
 	}
-	var r struct {
-		Deployments []struct {
-			ID       string
-			Versions []struct {
-				ID         string `json:"version_id"`
-				Percentage *float64
-			}
+	type rawDeployment struct {
+		ID       string
+		Versions []struct {
+			ID         string `json:"version_id"`
+			Percentage *float64
 		}
 	}
-	if json.Unmarshal(b, &r) != nil || len(r.Deployments) == 0 {
+	rows, err := cfshape.List[rawDeployment](b, "deployments")
+	if err != nil || len(rows) == 0 {
 		return Deployment{}, errors.New("existing deployment required")
 	}
-	d := r.Deployments[0]
+	d := rows[0]
 	if !uuid.MatchString(d.ID) || len(d.Versions) != 1 || d.Versions[0].Percentage == nil || *d.Versions[0].Percentage != 100 || !uuid.MatchString(d.Versions[0].ID) {
 		return Deployment{}, errors.New("unknown or split deployment")
 	}
@@ -173,18 +173,17 @@ func (a *CloudAdapter) FindVersion(ctx context.Context, marker string) (*Version
 	if err != nil {
 		return nil, err
 	}
-	var r struct {
-		Items []struct {
-			ID          string
-			Annotations map[string]string
-			Metadata    struct{ Annotations map[string]string }
-		}
+	type rawVersion struct {
+		ID          string
+		Annotations map[string]string
+		Metadata    struct{ Annotations map[string]string }
 	}
-	if json.Unmarshal(b, &r) != nil || r.Items == nil {
+	rows, err := cfshape.List[rawVersion](b, "items")
+	if err != nil {
 		return nil, errors.New("version listing unconfirmed")
 	}
 	var found *Version
-	for _, v := range r.Items {
+	for _, v := range rows {
 		tag := v.Annotations["workers/tag"]
 		if tag == "" {
 			tag = v.Metadata.Annotations["workers/tag"]

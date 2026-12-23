@@ -26,6 +26,13 @@ type Result struct {
 	DurationMS int64  `json:"duration_ms"`
 	Runtime    string `json:"runtime"`
 }
+type Preview struct {
+	HTTPStatus int    `json:"http_status"`
+	Body       string `json:"body"`
+	DurationMS int64  `json:"duration_ms"`
+	Truncated  bool   `json:"truncated"`
+	Runtime    string `json:"runtime"`
+}
 
 // Resolve requires an explicitly selected official workerd executable, or one
 // already installed on PATH. Never downloads anything or executes shell text.
@@ -65,7 +72,7 @@ func Run(ctx context.Context, path string) (Result, error) {
 	body, _ := json.Marshal(map[string]any{"ok": true, "marker": marker})
 	source := "export default {async fetch(r){return new URL(r.url).pathname==='/health'?Response.json(" + string(body) + "):new Response('Not found',{status:404});}}"
 	result := Result{Runtime: filepath.Base(exe)}
-	status, returned, err := runWorker(ctx, exe, source)
+	status, returned, err := runWorker(ctx, exe, source, "2026-12-01", "/health")
 	result.DurationMS = time.Since(start).Milliseconds()
 	result.HTTPStatus = status
 	var response struct {
@@ -83,7 +90,32 @@ func Run(ctx context.Context, path string) (Result, error) {
 	return result, nil
 }
 
-func runWorker(ctx context.Context, exe, source string) (int, []byte, error) {
+// PreviewSource executes a saved single-module draft only on explicit request.
+// The child inherits no account token or proxy environment. User code itself
+// may still make outbound requests, so the UI explains that before execution.
+func PreviewSource(ctx context.Context, path, source, date string) (Preview, error) {
+	start := time.Now()
+	exe, err := Resolve(path)
+	if err != nil {
+		return Preview{}, err
+	}
+	if len(source) == 0 || len(source) > 512<<10 {
+		return Preview{}, errors.New("源码大小无效")
+	}
+	if _, err = time.Parse("2006-01-02", date); err != nil {
+		return Preview{}, errors.New("兼容日期无效")
+	}
+	status, body, err := runWorker(ctx, exe, source, date, "/")
+	result := Preview{HTTPStatus: status, DurationMS: time.Since(start).Milliseconds(), Runtime: filepath.Base(exe)}
+	if len(body) > 4096 {
+		body = body[:4096]
+		result.Truncated = true
+	}
+	result.Body = strings.ToValidUTF8(string(body), "�")
+	return result, err
+}
+
+func runWorker(ctx context.Context, exe, source, date, route string) (int, []byte, error) {
 	dir, err := os.MkdirTemp("", "workbench-local-*")
 	if err != nil {
 		return 0, nil, errors.New("无法创建临时检查目录")
@@ -92,7 +124,7 @@ func runWorker(ctx context.Context, exe, source string) (int, []byte, error) {
 	if err = os.WriteFile(filepath.Join(dir, "worker.js"), []byte(source), 0600); err != nil {
 		return 0, nil, err
 	}
-	cfg, _ := json.Marshal(map[string]any{"name": "workbench-local-check", "main": "worker.js", "compatibility_date": "2026-12-01", "no_bundle": true})
+	cfg, _ := json.Marshal(map[string]any{"name": "workbench-local-check", "main": "worker.js", "compatibility_date": date, "no_bundle": true})
 	if err = os.WriteFile(filepath.Join(dir, "wrangler.json"), cfg, 0600); err != nil {
 		return 0, nil, err
 	}
@@ -127,14 +159,20 @@ func runWorker(ctx context.Context, exe, source string) (int, []byte, error) {
 	}()
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 500 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for runCtx.Err() == nil {
-		req, e := http.NewRequestWithContext(runCtx, http.MethodGet, "http://"+addr+"/health", nil)
-		if e != nil {
-			return 0, nil, e
-		}
-		resp, e := client.Do(req)
+		// Check readiness using TCP; request the user script exactly once.
+		conn, e := net.DialTimeout("tcp", addr, 200*time.Millisecond)
 		if e == nil {
+			conn.Close()
+			req, e := http.NewRequestWithContext(runCtx, http.MethodGet, "http://"+addr+route, nil)
+			if e != nil {
+				return 0, nil, e
+			}
+			resp, e := client.Do(req)
+			if e != nil {
+				return 0, nil, errors.New("Worker 未在时限内返回 HTTP 响应")
+			}
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 65537))
 			resp.Body.Close()
 			if readErr != nil || len(data) > 65536 {

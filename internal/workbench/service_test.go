@@ -109,3 +109,37 @@ func TestRejectRedirectAndUnsafeNames(t *testing.T) {
 		}
 	}
 }
+func TestOfficialSinglePageAndDeploymentArray(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	token := strings.Repeat("x", 32)
+	calls := 0
+	c := NewClient()
+	c.http.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var body string
+		switch r.URL.Path {
+		case "/client/v4/accounts/" + id + "/workers/scripts":
+			if r.URL.RawQuery != "" {
+				t.Fatal("script list should not send unsupported paging")
+			}
+			names := make([]string, 60)
+			for i := range names {
+				names[i] = fmt.Sprintf(`{"id":"worker-%d"}`, i)
+			}
+			body = "[" + strings.Join(names, ",") + "]"
+		case "/client/v4/accounts/" + id + "/workers/scripts/worker-1/deployments":
+			body = `[{"id":"d1","versions":[{"version_id":"v1","percentage":100}]}]`
+		default:
+			t.Fatal("unexpected route", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"result":` + body + `}`)), Header: make(http.Header)}, nil
+	})
+	r, e := c.workers(context.Background(), token, id)
+	if e != nil || !r.Complete || len(r.Items) != 60 || calls != 1 {
+		t.Fatalf("%+v %v calls=%d", r, e, calls)
+	}
+	d, e := c.deployment(context.Background(), token, id, "worker-1")
+	if e != nil || d == nil || d.ID != "d1" || len(d.Versions) != 1 {
+		t.Fatalf("%+v %v", d, e)
+	}
+}

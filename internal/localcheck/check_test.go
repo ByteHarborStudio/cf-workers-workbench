@@ -25,3 +25,15 @@ func TestActualLocalHealth(t *testing.T) {
 	}
 	t.Logf("real workerd: HTTP %d, matched=%t, duration=%d ms", result.HTTPStatus, result.Matched, result.DurationMS)
 }
+func TestActualDraftPreview(t *testing.T) {
+	p := os.Getenv("WORKBENCH_TEST_WORKERD")
+	if p == "" {
+		t.Skip("official runtime not provided")
+	}
+	source := "export default { fetch() { return new Response('R04.2 draft preview',{status:201}); } };"
+	result, e := PreviewSource(context.Background(), p, source, "2026-12-01")
+	if e != nil || result.HTTPStatus != 201 || result.Body != "R04.2 draft preview" {
+		t.Fatalf("%+v %v", result, e)
+	}
+	t.Logf("real draft response: HTTP %d %q", result.HTTPStatus, result.Body)
+}

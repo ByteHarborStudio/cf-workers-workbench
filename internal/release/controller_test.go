@@ -22,17 +22,18 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type fakeCloud struct {
-	t         *testing.T
-	active    Deployment
-	catalog   []Version
-	writes    int
-	fail      string
-	badHealth bool
-	split     bool
-	duplicate bool
-	revoke    bool
-	runtime   string
-	scripts   map[string]string
+	t            *testing.T
+	active       Deployment
+	catalog      []Version
+	writes       int
+	fail         string
+	badHealth    bool
+	split        bool
+	duplicate    bool
+	revoke       bool
+	arrayResults bool
+	runtime      string
+	scripts      map[string]string
 }
 
 func cloud(t *testing.T) *fakeCloud {
@@ -87,7 +88,11 @@ func (f *fakeCloud) request(r *http.Request) (*http.Response, error) {
 			if f.split {
 				p = 50
 			}
-			return ok(map[string]any{"deployments": []any{map[string]any{"id": f.active.ID, "versions": []any{map[string]any{"version_id": f.active.Version, "percentage": p}}}}})
+			items := []any{map[string]any{"id": f.active.ID, "versions": []any{map[string]any{"version_id": f.active.Version, "percentage": p}}}}
+			if f.arrayResults {
+				return ok(items)
+			}
+			return ok(map[string]any{"deployments": items})
 		}
 		var b struct {
 			Strategy string
@@ -113,6 +118,9 @@ func (f *fakeCloud) request(r *http.Request) (*http.Response, error) {
 				if f.duplicate {
 					items = append(items, item)
 				}
+			}
+			if f.arrayResults {
+				return ok(items)
 			}
 			return ok(map[string]any{"items": items})
 		}
@@ -226,6 +234,26 @@ func TestPublishUpdateRollback(t *testing.T) {
 	status(t, r, "verified")
 	if f.active.Version != v || f.writes != 5 || len(f.catalog) != 2 {
 		t.Fatal("incorrect rollback")
+	}
+}
+func TestOfficialArrayResultsRecovery(t *testing.T) {
+	f := cloud(t)
+	f.arrayResults = true
+	f.fail = "upload"
+	c, s := open(t, filepath.Join(t.TempDir(), "release.sqlite"), f)
+	defer s.Close()
+	a, e := deploy(t, c)
+	if e == nil {
+		t.Fatal("uncertain upload accepted")
+	}
+	status(t, a, "recovery_required")
+	b, e := c.Reconcile(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	status(t, b, "cancelled")
+	if f.writes != 1 {
+		t.Fatal("replayed upload")
 	}
 }
 func TestPlanTamperBaselineAndSplit(t *testing.T) {
