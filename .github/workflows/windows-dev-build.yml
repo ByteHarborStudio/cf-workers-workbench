@@ -1,0 +1,65 @@
+name: Windows development build
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/r03.4-build']
+permissions:
+  contents: read
+concurrency:
+  group: windows-dev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Rust stable
+        shell: pwsh
+        run: rustup toolchain install stable --profile minimal
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          node --version
+          npm --version
+          rustc +stable --version
+          cargo +stable --version
+      - name: Install desktop frontend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Typecheck and build desktop frontend
+        run: npm run build
+      - name: Generate Rust lockfile and run native tests
+        shell: pwsh
+        run: |
+          cargo +stable generate-lockfile --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build unsigned development installer
+        shell: pwsh
+        run: |
+          $env:RUSTUP_TOOLCHAIN = 'stable'
+          npm run tauri -- build --debug --bundles nsis
+      - name: Save generated lockfiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dev-lockfiles
+          path: |
+            desktop/package-lock.json
+            desktop/src-tauri/Cargo.lock
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save installer (no public Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: workers-workbench-windows-dev-unsigned
+          path: desktop/src-tauri/target/debug/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 7
