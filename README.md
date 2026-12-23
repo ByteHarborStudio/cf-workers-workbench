@@ -1,18 +1,28 @@
-# CF Workers 工作台 R03.4 — 原生只读工作台与 Windows 构建
+# CF Workers Workbench - R04.1 isolated Go + Wails candidate
 
-2026-12-23。保留 R03.1–R03.3，独立工作目录。原生 Tauri 2 / React / Rust 桌面候选源码。
+## Current scope
+- Reuses R04 desktop read-only account/Worker/version/KV management, preflight and account-scoped journal.
+- Adds optional local runtime check, available before account connection. Runs generated JS in a separately installed official workerd executable on loopback, verifies HTTP 200 and a unique response marker, and cleans up its subprocess and temporary files. It does not access Cloudflare, and workerd is not bundled.
+- Migrates the release controller and existing isolated Worker versions/deployments contract to Go. Durable SQLite write intent, plan digest and expiry, separate cross-process lock, baseline checks, strict binding inheritance, exact marker recovery, rollback to previously verified versions, and no automatic replay of uncertain writes.
+- Cloud writes are NOT bound to the desktop UI. Real permission/cost/isolation evidence, first creation, actual API integration, and genuine Cloudflare account acceptance remain unfinished. The candidate adapter generates an isolated health Worker only, not arbitrary customer projects.
 
-## 本轮进展
-- 原生账号授权、账户切换、Worker 列表、版本查询、KV 只读查询、部署预检和按账户隔离的 SQLite 本地日志。
-- 预检获取真实读取接口候选数据，写权限、费用与资源归属未确认时始终禁止云端写入。现有 Node 部署协调器和本地 workerd 验证保留，尚未迁入原生写入引擎。
-- 增加手动 Windows CI 工作流。仅特定开发分支 push 或手动触发，安装依赖、TypeScript 构建、Rust tests、NSIS debug 安装包构建、上传私有 Actions artifacts 及锁文件；无 Release 发布、无 Cloudflare Token、无云端部署。初次 CI 尚未实际运行，生成锁文件后须审核固定依赖。
-- 现有 30 项 Node 回归通过；TSX 经本地 esbuild 语法转换通过，但不等同于完整 TypeScript 类型检查与 React 构建。2 项 Rust 单测已经编写，未运行。原生安装包尚未生成，GUI 未实测。
+## Build locally
+Requires Go, Node/npm for building and Windows WebView2 for desktop runtime. An optional installed workerd is only needed for real local runtime tests.
+- Use Build-Dev.ps1 in PowerShell.
+- With cached dependencies, use Build-Dev.ps1 -Offline -WorkerdPath <absolute path to official workerd.exe>.
+- Standard Go production build embeds frontend/dist, avoiding the previous Wails CLI type generator compatibility problem.
+- Output: build/bin/CFWorkersWorkbench-R04.1-preview.exe.
+- Start-R04.1-Test.cmd explicitly uses build/portable-data for isolation. Normal EXE launch uses a separate R04.1 directory in the user's application configuration directory.
+- To exercise the actual EXE backend without using the UI, run the executable with --self-test <absolute workerd path> <new absolute report path>. The report path must not exist.
 
-## 构建阻塞
-本机存在 WebView2；Rust/Cargo/MSVC 缺失，npm 全局缓存访问受限，无法从执行环境联网安装依赖。GitHub 已连接，但可访问列表尚未出现 CF 专用仓库；用户同意创建与授权独立私有仓库。不得把 CF 代码放入其他项目仓库。
-准备好私有仓库后，将无凭据源码上传至 codex/r03.4-build 分支，依 GitHub Actions 结果修复并测试安装包。私有仓库 Actions 使用量受账户套餐限制，不启用计费或公开发布。
+## 2026-12-23 verified results
+- TypeScript type checking and Vite build passed.
+- Eleven top-level Go tests passed (plus three recovery subtests). The API control plane transport is simulated.
+- Real workerd ran each generated multipart script in a local v1 -> v2 -> v1 cycle; all health requests returned HTTP 200 and matched their expected markers.
+- Compiled actual Windows x64 portable executable: 15,009,280 bytes (about 14.31 MiB), SHA256 EA3AF3177738432A3DA9ED5431ECA29510C02799698797C880B2AE2D0C0E090C.
+- Final compiled EXE self-test exit 0: HTTP 200, unique marker matched, 138 ms; invalid token and unauthenticated reads rejected.
+- During desktop startup under the managed test environment, the default AppData write was denied. Explicit portable data path resolved that write error and WebView2 reported environment creation, but WebView2 subprocesses still reported failures. This is an unresolved UI runtime validation, not a verified desktop interaction. No WebView2 security settings were disabled.
+- Original R04 and main branches remain unchanged. No real Cloudflare resource was written.
 
-## 本地
-- 现有 Node 调试工作台：node server.mjs；/lab 是隔离本地 workerd 验证，不是远程服务。依赖相邻固定 Miniflare。
-- 原生候选：desktop/Build-Dev.ps1，必须先安装 Rust/Cargo、MSVC、Node 和 WebView2。脚本不会自动安装系统工具。
-- 真实 API 网络、真实写权限/费用预检、创建独立 Worker、版本激活回滚、真实 HTTPS、凭据系统安全存储、原生写入协调器仍待实测与完成；禁止未经确认执行任何真实写入。未达到完整软件交付/统一验收条件。
+## Next gate
+Verify the actual desktop UI under the normal user session; use a limited API token entered directly into the application for authorized read-only checks. Then validate the release API contract using only explicitly authorized, isolated test resources and confirmed limits before enabling writes. No production tokens or test-only success data in UI, Git or logs.

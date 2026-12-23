@@ -1,0 +1,27 @@
+package localcheck
+
+import (
+	"context"
+	"os"
+	"testing"
+)
+
+func TestRejectNonWorkerd(t *testing.T) {
+	if _, e := Resolve("not-workerd"); e == nil {
+		t.Fatal("relative or unrelated executable accepted")
+	}
+	if _, e := Resolve(os.Getenv("SystemRoot") + "/System32/cmd.exe"); e == nil {
+		t.Fatal("unrelated executable accepted")
+	}
+}
+func TestActualLocalHealth(t *testing.T) {
+	p := os.Getenv("WORKBENCH_TEST_WORKERD")
+	if p == "" {
+		t.Skip("official runtime not provided")
+	}
+	result, e := Run(context.Background(), p)
+	if e != nil || !result.Passed || result.HTTPStatus != 200 || !result.Matched {
+		t.Fatalf("%+v %v", result, e)
+	}
+	t.Logf("real workerd: HTTP %d, matched=%t, duration=%d ms", result.HTTPStatus, result.Matched, result.DurationMS)
+}

@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+type App struct {
+	service *workbench.Service
+	ctx     context.Context
+	ui      context.Context
+	localMu sync.Mutex
+}
+
+func (a *App) ChooseWorkerd() (string, error) {
+	if a.ui == nil {
+		return "", fmt.Errorf("桌面文件选择器尚未就绪")
+	}
+	return runtime.OpenFileDialog(a.ui, runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd", Filters: []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}})
+}
+func (a *App) LocalCheck(path string) (localcheck.Result, error) {
+	if !a.localMu.TryLock() {
+		return localcheck.Result{}, fmt.Errorf("本地运行检查已在进行")
+	}
+	defer a.localMu.Unlock()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return localcheck.Run(ctx, path)
+}
+
+func (a *App) Connect(token string) (workbench.Session, error)    { return a.service.Connect(token) }
+func (a *App) Disconnect()                                        { a.service.Disconnect() }
+func (a *App) SelectAccount(id string) (workbench.Session, error) { return a.service.SelectAccount(id) }
+func (a *App) ListWorkers() (workbench.WorkerList, error)         { return a.service.ListWorkers() }
+func (a *App) ListVersions(name string) ([]workbench.Version, error) {
+	return a.service.ListVersions(name)
+}
+func (a *App) ListKV() (workbench.KVList, error)                  { return a.service.ListKV() }
+func (a *App) Preflight(name string) (workbench.Preflight, error) { return a.service.Preflight(name) }
+func (a *App) ListEvents() ([]workbench.Event, error)             { return a.service.ListEvents() }
+
+func run() error {
+	// Portable mode is explicitly selected for tests or a writable USB/folder.
+	// Normal launches keep data in the per-user config directory.
+	data := os.Getenv("CFWORKBENCH_DATA_DIR")
+	if data == "" {
+		config, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		data = filepath.Join(config, "CFWorkersWorkbench-R04.1-Test")
+	}
+	if !filepath.IsAbs(data) {
+		return fmt.Errorf("CFWORKBENCH_DATA_DIR must be an absolute directory")
+	}
+	j, err := storage.Open(filepath.Join(data, "workbench.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer j.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), ctx: ctx}
+	return wails.Run(&options.App{
+		Title: "CF Workers Workbench - R04.1 test",
+		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
+		AssetServer: &assetserver.Options{Assets: assets},
+		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
+		OnStartup:   func(ui context.Context) { app.ui = ui },
+		OnShutdown:  func(context.Context) { app.Disconnect(); cancel() },
+		Bind:        []interface{}{app},
+	})
+}
+
+func main() {
+	// Exercise the same Go binding in the actual compiled EXE. Exclusive report
+	// creation prevents overwriting a pre-existing file or unrelated user data.
+	if len(os.Args) == 4 && os.Args[1] == "--self-test" {
+		f, e := os.OpenFile(os.Args[3], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			os.Exit(2)
+		}
+		self := &App{service: workbench.NewService(context.Background(), workbench.NewClient(), nil)}
+		_, authErr := self.Connect("test")
+		_, readErr := self.ListWorkers()
+		result, e := self.LocalCheck(os.Args[2])
+		report := struct {
+			Result                     localcheck.Result `json:"result"`
+			InvalidTokenBlocked        bool              `json:"invalid_token_blocked"`
+			UnauthenticatedReadBlocked bool              `json:"unauthenticated_read_blocked"`
+			Error                      string            `json:"error,omitempty"`
+		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil}
+		if e != nil {
+			report.Error = e.Error()
+		}
+		encodeErr := json.NewEncoder(f).Encode(report)
+		closeErr := f.Close()
+		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked {
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "Workbench startup failed:", err)
+		os.Exit(1)
+	}
+}
