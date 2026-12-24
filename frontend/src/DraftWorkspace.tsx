@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import PublishPane from './PublishPane';
 
 type Draft={id:string;name:string;source:string;compatibility_date:string;revision:number;sha256:string;updated:string};
 type Summary=Omit<Draft,'source'>;
@@ -33,8 +34,9 @@ return <><h1>本地项目</h1>
 <button disabled={busy||!saved||!confirmed} onClick={()=>run(async()=>{setPreview(null);setConfirmed(false);const r=await backend().PreviewDraft(draft.id,draft.revision,runtimePath.trim(),true);setPreview(r);setMessage('已收到真实本地 HTTP 响应。')})}>运行本地预览</button>
 {preview&&<div className="result"><strong>HTTP {preview.http_status} · {preview.duration_ms} ms</strong><pre className="response-body">{preview.body}{preview.truncated?'\n…（响应截断）':''}</pre><small>这是本地响应，不代表云端部署成功。</small></div>}
 </section>
-<section><h2>云端发布计划</h2><p>读取当前账户及目标 Worker 的实际状态，确认创建还是更新，并锁定本地源码版本。此测试版不开放云端写入。</p><button disabled={busy||!saved||!accountId} onClick={()=>run(async()=>{setPlan(null);const p=await backend().PlanDraft(draft.id,draft.revision);if(p.account!==accountRef.current)throw new Error('目标账户已改变，请重新预检');setPlan(p);setMessage('已生成只读发布计划。')})}>生成发布计划</button>{!accountId&&<small className="sub">请先进入账号授权，选择目标账户。</small>}
+<section><h2>云端发布计划</h2><p>读取当前账户及目标 Worker 的实际状态，确认创建还是更新，并锁定本地源码版本。普通目标仅支持只读计划；隔离测试发布请使用下方独立流程。</p><button disabled={busy||!saved||!accountId} onClick={()=>run(async()=>{setPlan(null);const p=await backend().PlanDraft(draft.id,draft.revision);if(p.account!==accountRef.current)throw new Error('目标账户已改变，请重新预检');setPlan(p);setMessage('已生成只读发布计划。')})}>生成发布计划</button>{!accountId&&<small className="sub">请先进入账号授权，选择目标账户。</small>}
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
+<PublishPane draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId}/>
 <p role="status" className="status">{busy?'处理中…':message}</p></>
 }

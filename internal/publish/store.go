@@ -1,0 +1,105 @@
+package publish
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	_ "modernc.org/sqlite"
+	"os"
+	"path/filepath"
+)
+
+type Store struct{ db, lock *sql.DB }
+
+func Open(path string) (*Store, error) {
+	if path == "" || path == ":memory:" {
+		return nil, errors.New("publish requires persistent isolated database")
+	}
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return nil, e
+	}
+	db, e := sql.Open("sqlite", path)
+	if e != nil {
+		return nil, e
+	}
+	lock, e := sql.Open("sqlite", path+".lockdb")
+	if e != nil {
+		db.Close()
+		return nil, e
+	}
+	s := &Store{db, lock}
+	db.SetMaxOpenConns(1)
+	lock.SetMaxOpenConns(1)
+	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
+	for _, q := range []string{"PRAGMA busy_timeout=3000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE IF NOT EXISTS release_state (account TEXT NOT NULL,draft TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,draft))", "CREATE TABLE IF NOT EXISTS release_event (id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL,draft TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,event TEXT NOT NULL)"} {
+		if _, e = db.Exec(q); e != nil {
+			return fail(e)
+		}
+	}
+	if _, e = lock.Exec("PRAGMA busy_timeout=1000"); e != nil {
+		return fail(e)
+	}
+	if _, e = lock.Exec("CREATE TABLE IF NOT EXISTS operation_lock(id INTEGER PRIMARY KEY)"); e != nil {
+		return fail(e)
+	}
+	return s, nil
+}
+func (s *Store) Close() error { return errors.Join(s.db.Close(), s.lock.Close()) }
+func (s *Store) withLock(ctx context.Context, fn func() error) error {
+	conn, e := s.lock.Conn(ctx)
+	if e != nil {
+		return e
+	}
+	defer conn.Close()
+	if _, e = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); e != nil {
+		return errors.New("another release operation is running")
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	return fn()
+}
+func (s *Store) Load(ctx context.Context, account, draft string) (State, error) {
+	st := State{Account: account, DraftID: draft, Versions: []Version{}}
+	if !accountRE.MatchString(account) || !draftRE.MatchString(draft) {
+		return st, errors.New("invalid release scope")
+	}
+	var b []byte
+	e := s.db.QueryRowContext(ctx, "SELECT body FROM release_state WHERE account=? AND draft=?", account, draft).Scan(&b)
+	if e == sql.ErrNoRows {
+		return st, nil
+	}
+	if e != nil {
+		return st, e
+	}
+	if e = json.Unmarshal(b, &st); e != nil {
+		return st, e
+	}
+	if st.Account != account || st.DraftID != draft {
+		return st, errors.New("persisted release scope mismatch")
+	}
+	if st.Worker != "" && !workerRE.MatchString(st.Worker) {
+		return st, errors.New("invalid persisted Worker scope")
+	}
+	return st, nil
+}
+func (s *Store) save(ctx context.Context, st State, event string) error {
+	if !accountRE.MatchString(st.Account) || !draftRE.MatchString(st.DraftID) {
+		return errors.New("invalid release scope")
+	}
+	b, e := json.Marshal(st)
+	if e != nil {
+		return e
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "INSERT INTO release_state(account,draft,body) VALUES(?,?,?) ON CONFLICT(account,draft) DO UPDATE SET body=excluded.body", st.Account, st.DraftID, b); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, "INSERT INTO release_event(account,draft,event) VALUES(?,?,?)", st.Account, st.DraftID, event); e != nil {
+		return e
+	}
+	return tx.Commit()
+}

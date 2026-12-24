@@ -19,6 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/draft"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
 )
@@ -27,11 +28,12 @@ import (
 var assets embed.FS
 
 type App struct {
-	service *workbench.Service
-	drafts  *draft.Store
-	ctx     context.Context
-	ui      context.Context
-	localMu sync.Mutex
+	service    *workbench.Service
+	drafts     *draft.Store
+	publishing *publish.Store
+	ctx        context.Context
+	ui         context.Context
+	localMu    sync.Mutex
 }
 
 func (a *App) appContext() context.Context {
@@ -110,6 +112,62 @@ func (a *App) PlanDraft(id string, revision int64) (draft.Plan, error) {
 	}
 	return draft.BuildPlan(d, p)
 }
+func (a *App) publishSession() (context.Context, publish.Controller, error) {
+	ctx, account, client, e := a.service.PublishSession()
+	if e != nil {
+		return nil, publish.Controller{}, e
+	}
+	if a.publishing == nil {
+		return nil, publish.Controller{}, fmt.Errorf("发布数据库不可用")
+	}
+	return ctx, publish.Controller{Store: a.publishing, API: client, Account: account}, nil
+}
+func (a *App) artifact(id string, rev int64) (publish.Artifact, error) {
+	d, e := a.drafts.Get(a.appContext(), id)
+	if e != nil {
+		return publish.Artifact{}, e
+	}
+	if d.Revision != rev {
+		return publish.Artifact{}, fmt.Errorf("草稿已经改变，请重新打开")
+	}
+	return publish.Artifact{ID: d.ID, Revision: d.Revision, Source: d.Source, Date: d.CompatibilityDate, Hash: d.SHA256}, nil
+}
+func (a *App) PublishState(id string) (publish.State, error) {
+	ctx, c, e := a.publishSession()
+	if e != nil {
+		return publish.State{}, e
+	}
+	return c.Store.Load(ctx, c.Account, id)
+}
+func (a *App) PreparePublish(id string, revision int64, operation, target string) (publish.State, error) {
+	d, e := a.artifact(id, revision)
+	if e != nil {
+		return publish.State{}, e
+	}
+	ctx, c, e := a.publishSession()
+	if e != nil {
+		return publish.State{}, e
+	}
+	return c.Prepare(ctx, d, operation, target)
+}
+func (a *App) ExecutePublish(id string, revision int64, planID, digest, typedName string, accepted bool) (publish.State, error) {
+	d, e := a.artifact(id, revision)
+	if e != nil {
+		return publish.State{}, e
+	}
+	ctx, c, e := a.publishSession()
+	if e != nil {
+		return publish.State{}, e
+	}
+	return c.Execute(ctx, d, planID, digest, typedName, accepted)
+}
+func (a *App) ReconcilePublish(id string) (publish.State, error) {
+	ctx, c, e := a.publishSession()
+	if e != nil {
+		return publish.State{}, e
+	}
+	return c.Reconcile(ctx, id)
+}
 
 func (a *App) ChooseWorkerd() (string, error) {
 	if a.ui == nil {
@@ -149,7 +207,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		data = filepath.Join(config, "CFWorkersWorkbench-R04.2-Test")
+		data = filepath.Join(config, "CFWorkersWorkbench-R05-Test")
 	}
 	if !filepath.IsAbs(data) {
 		return fmt.Errorf("CFWORKBENCH_DATA_DIR must be an absolute directory")
@@ -164,11 +222,16 @@ func run() error {
 		return err
 	}
 	defer drafts.Close()
+	publishing, err := publish.Open(filepath.Join(data, "publish.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer publishing.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, ctx: ctx}
+	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
 	return wails.Run(&options.App{
-		Title: "CF Workers Workbench - R04.2 test",
+		Title: "CF Workers Workbench - R05 test",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
@@ -194,33 +257,38 @@ func main() {
 		draftOK := false
 		previewStatus := 0
 		previewMatched := false
+		publishBlocked := false
 		if dbErr == nil {
 			self.drafts = database
-			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R04.2 real draft',{status:201}); } };", CompatibilityDate: "2026-12-01"})
+			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R05 real draft',{status:201}); } };", CompatibilityDate: "2026-12-01"})
 			if saveErr == nil {
+				_, prepareErr := self.PreparePublish(d.ID, d.Revision, "create", "")
+				_, executeErr := self.ExecutePublish(d.ID, d.Revision, "invalid", "invalid", "invalid", true)
+				publishBlocked = prepareErr != nil && executeErr != nil
 				loaded, loadErr := self.GetDraft(d.ID)
 				draftOK = loadErr == nil && loaded == d
 				preview, previewErr := self.PreviewDraft(d.ID, d.Revision, os.Args[2], true)
 				previewStatus = preview.HTTPStatus
-				previewMatched = previewErr == nil && preview.Body == "R04.2 real draft" && previewStatus == 201
+				previewMatched = previewErr == nil && preview.Body == "R05 real draft" && previewStatus == 201
 			}
 			database.Close()
 		}
 		report := struct {
-			Result                     localcheck.Result `json:"result"`
-			InvalidTokenBlocked        bool              `json:"invalid_token_blocked"`
-			UnauthenticatedReadBlocked bool              `json:"unauthenticated_read_blocked"`
-			DraftSaveLoad              bool              `json:"draft_save_load"`
-			DraftPreviewStatus         int               `json:"draft_preview_http_status"`
-			DraftPreviewMatched        bool              `json:"draft_preview_matched"`
-			Error                      string            `json:"error,omitempty"`
-		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil, DraftSaveLoad: draftOK, DraftPreviewStatus: previewStatus, DraftPreviewMatched: previewMatched}
+			Result                        localcheck.Result `json:"result"`
+			InvalidTokenBlocked           bool              `json:"invalid_token_blocked"`
+			UnauthenticatedReadBlocked    bool              `json:"unauthenticated_read_blocked"`
+			UnauthenticatedPublishBlocked bool              `json:"unauthenticated_publish_blocked"`
+			DraftSaveLoad                 bool              `json:"draft_save_load"`
+			DraftPreviewStatus            int               `json:"draft_preview_http_status"`
+			DraftPreviewMatched           bool              `json:"draft_preview_matched"`
+			Error                         string            `json:"error,omitempty"`
+		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil, UnauthenticatedPublishBlocked: publishBlocked, DraftSaveLoad: draftOK, DraftPreviewStatus: previewStatus, DraftPreviewMatched: previewMatched}
 		if e != nil {
 			report.Error = e.Error()
 		}
 		encodeErr := json.NewEncoder(f).Encode(report)
 		closeErr := f.Close()
-		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked || !draftOK || !previewMatched {
+		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked || !draftOK || !previewMatched || !publishBlocked {
 			os.Exit(1)
 		}
 		return

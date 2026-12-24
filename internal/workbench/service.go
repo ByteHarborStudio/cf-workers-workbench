@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"errors"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 	"sync"
 )
 
@@ -110,6 +111,20 @@ func (s *Service) capture() (scope, error) {
 		return scope{}, errors.New("请先连接并选择账户")
 	}
 	return scope{ctx: s.ctx, token: s.token, account: s.selected.ID, epoch: s.epoch}, nil
+}
+
+// PublishSession never exposes the token to the Wails frontend. A switch or
+// disconnect cancels the captured account context.
+func (s *Service) PublishSession() (context.Context, string, *publish.Cloud, error) {
+	q, e := s.capture()
+	if e != nil {
+		return nil, "", nil, e
+	}
+	c, e := publish.NewCloud(q.account, q.token)
+	if e != nil {
+		return nil, "", nil, e
+	}
+	return q.ctx, q.account, c, nil
 }
 func (s *Service) still(q scope) error { s.mu.Lock(); defer s.mu.Unlock(); return s.stillLocked(q) }
 func (s *Service) stillLocked(q scope) error {

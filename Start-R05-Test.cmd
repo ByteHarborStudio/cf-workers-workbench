@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set "CFWORKBENCH_DATA_DIR=%~dp0build\portable-data"
-set "EXE=%~dp0build\bin\CFWorkersWorkbench-R04.2-preview.exe"
+set "EXE=%~dp0build\bin\CFWorkersWorkbench-R05-preview.exe"
 if not exist "%EXE%" (
   echo Test executable has not been built.
   pause

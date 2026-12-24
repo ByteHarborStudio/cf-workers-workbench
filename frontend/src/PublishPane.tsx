@@ -1,0 +1,46 @@
+import {useEffect,useRef,useState} from 'react';
+type Plan={id:string;account:string;draft_id:string;worker:string;operation:string;revision:number;sha256:string;compatibility_date:string;base_deployment:string;base_version:string;target:string;marker:string;expires:string;digest:string};
+type Version={id:string;marker:string;sha256:string;revision:number};
+type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string};
+type State={account:string;draft_id:string;worker:string;active_deployment:string;active_version:string;versions:Version[];plan:Plan|null;task:Task|null};
+type API={PublishState(id:string):Promise<State>;PreparePublish(id:string,revision:number,operation:string,target:string):Promise<State>;ExecutePublish(id:string,revision:number,planID:string,digest:string,typedName:string,accepted:boolean):Promise<State>;ReconcilePublish(id:string):Promise<State>};
+function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
+const names:Record<string,string>={create:'首次创建',update:'上传并激活新版本',rollback:'回滚'};
+const statuses:Record<string,string>={verified:'控制面核对通过',recovery_required:'写入结果待核对',writing:'存在未完成写入',confirmed:'已确认，尚未写入',uploaded:'已上传，尚未激活',conflict:'部署基线冲突',cancelled:'已停止，未重复写入'};
+const errText=(e:unknown)=>typeof e==='string'?e:e instanceof Error?e.message:'操作失败';
+
+export default function PublishPane({draftId,revision,saved,accountId}:{draftId:string;revision:number;saved:boolean;accountId:string}){
+ const [state,setState]=useState<State|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
+ const key=accountId+'|'+draftId+'|'+revision;
+ const keyRef=useRef(key);keyRef.current=key;
+ const running=useRef(false);
+ function valid(s:State,k:string){return keyRef.current===k&&s.account===accountId&&s.draft_id===draftId}
+ async function run(fn:()=>Promise<State>){
+  if(running.current)return;running.current=true;setBusy(true);setMessage('');const k=key;
+  try{const s=await fn();if(valid(s,k))setState(s);else if(keyRef.current===k)setMessage('账户或草稿范围已改变')}
+  catch(e){if(keyRef.current===k){setMessage(errText(e));try{const s=await backend().PublishState(draftId);if(valid(s,k))setState(s)}catch{}}}
+  finally{running.current=false;setBusy(false)}
+ }
+ useEffect(()=>{setState(null);setTyped('');setAccepted(false);setRollback('');setMessage('');if(accountId&&draftId){const k=key;void backend().PublishState(draftId).then(s=>{if(valid(s,k)&&!running.current)setState(s)}).catch(e=>{if(keyRef.current===k)setMessage(errText(e))})}},[key]);
+ const scoped=state?.account===accountId&&state?.draft_id===draftId?state:null;
+ const task=scoped?.task,currentPlan=scoped?.plan?.revision===revision&&saved?scoped.plan:null;
+ const pending=!!task&&!['verified','cancelled','conflict'].includes(task.status);
+ const canPlan=!!saved&&!!accountId&&!!scoped&&!pending&&!busy;
+ const oldVersions=(scoped?.versions??[]).filter(v=>v.id!==scoped?.active_version);
+ function prepare(op:string,target=''){setTyped('');setAccepted(false);void run(()=>backend().PreparePublish(draftId,revision,op,target))}
+ return <section><h2>隔离云端发布（实验性）</h2>
+ <p>仅允许软件随机创建的独立测试 Worker，不修改你现有的普通 Worker，不添加绑定或自定义域名。上线操作可能产生 Cloudflare 账单费用；真实云端接口尚未完成实测。</p>
+ {!accountId&&<small className="sub">请连接具有目标账户 Workers 权限的受限 Token。</small>}
+ {!saved&&<small className="sub">先保存草稿后再发布。</small>}
+ {accountId&&draftId&&<div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().PublishState(draftId))}>读取本地发布记录</button></div>}
+ {scoped&&<><dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>
+ {pending?<div className="result"><strong>写入结果不能确认，已阻止继续发布。</strong><p>核对操作只读取云端，不会重复上传或激活。</p><button disabled={busy} onClick={()=>run(()=>backend().ReconcilePublish(draftId))}>只读核对</button></div>:<><div className="actions"><button disabled={!canPlan||!!scoped.worker} onClick={()=>prepare('create')}>生成首次创建计划</button><button disabled={!canPlan||!scoped.worker} onClick={()=>prepare('update')}>生成更新计划</button></div>
+ {oldVersions.length>0&&<div className="actions draft-toolbar"><select aria-label="回滚历史版本" value={rollback} disabled={busy} onChange={e=>setRollback(e.target.value)}><option value="">选择已核对的历史版本</option>{oldVersions.map(v=><option value={v.id} key={v.id}>草稿第 {v.revision} 版 · {v.id.slice(0,8)}</option>)}</select><button disabled={!canPlan||!rollback} onClick={()=>prepare('rollback',rollback)}>生成回滚计划</button></div>}</>}
+ {currentPlan&&!pending&&<div className="result"><h3>确认真实云端操作</h3><dl className="details"><dt>操作</dt><dd>{names[currentPlan.operation]??currentPlan.operation}</dd><dt>账户</dt><dd>{currentPlan.account}</dd><dt>Worker</dt><dd>{currentPlan.worker}</dd><dt>保存版本</dt><dd>{currentPlan.revision}</dd><dt>源码指纹</dt><dd>{currentPlan.sha256}</dd><dt>部署基线</dt><dd>{currentPlan.base_deployment||'新资源'}</dd>{currentPlan.target&&<><dt>回滚目标</dt><dd>{currentPlan.target}</dd></>}<dt>计划有效期</dt><dd>{new Date(currentPlan.expires).toLocaleString()}</dd></dl>
+ <label>请完整输入隔离 Worker 名称<input value={typed} disabled={busy} placeholder={currentPlan.worker} onChange={e=>setTyped(e.target.value)}/></label>
+ <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>我明确授权上述真实云端操作，已确认账户权限和可能产生的费用，并确认源码可以对外运行。</label>
+ <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
+ {task?.status==='verified'&&<small className="sub">已核对版本标识及当前部署，不等同于真实公网访问测试。</small>}</>}
+ {busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
+ </section>
+}
