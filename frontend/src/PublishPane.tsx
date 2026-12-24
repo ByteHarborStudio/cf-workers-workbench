@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {ActionGate} from './actionGate';
 type Plan={id:string;account:string;draft_id:string;worker:string;operation:string;revision:number;sha256:string;compatibility_date:string;base_deployment:string;base_version:string;target:string;marker:string;expires:string;digest:string};
 type Version={id:string;marker:string;sha256:string;revision:number};
 type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string};
@@ -9,19 +10,20 @@ const names:Record<string,string>={create:'首次创建',update:'上传并激活
 const statuses:Record<string,string>={verified:'控制面核对通过',recovery_required:'写入结果待核对',writing:'存在未完成写入',confirmed:'已确认，尚未写入',uploaded:'已上传，尚未激活',conflict:'部署基线冲突',cancelled:'已停止，未重复写入'};
 const errText=(e:unknown)=>typeof e==='string'?e:e instanceof Error?e.message:'操作失败';
 
-export default function PublishPane({draftId,revision,saved,accountId}:{draftId:string;revision:number;saved:boolean;accountId:string}){
- const [state,setState]=useState<State|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
+export default function PublishPane({draftId,revision,saved,accountId,gate,busy}:{draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean}){
+ const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
  const key=accountId+'|'+draftId+'|'+revision;
  const keyRef=useRef(key);keyRef.current=key;
  const running=useRef(false);
+ const generation=useRef(0);
  function valid(s:State,k:string){return keyRef.current===k&&s.account===accountId&&s.draft_id===draftId}
  async function run(fn:()=>Promise<State>){
-  if(running.current)return;running.current=true;setBusy(true);setMessage('');const k=key;
+  const release=gate.acquire();if(!release)return;running.current=true;setMessage('');const k=key;generation.current++;
   try{const s=await fn();if(valid(s,k))setState(s);else if(keyRef.current===k)setMessage('账户或草稿范围已改变')}
   catch(e){if(keyRef.current===k){setMessage(errText(e));try{const s=await backend().PublishState(draftId);if(valid(s,k))setState(s)}catch{}}}
-  finally{running.current=false;setBusy(false)}
+  finally{running.current=false;release()}
  }
- useEffect(()=>{setState(null);setTyped('');setAccepted(false);setRollback('');setMessage('');if(accountId&&draftId){const k=key;void backend().PublishState(draftId).then(s=>{if(valid(s,k)&&!running.current)setState(s)}).catch(e=>{if(keyRef.current===k)setMessage(errText(e))})}},[key]);
+ useEffect(()=>{const request=++generation.current;setState(null);setTyped('');setAccepted(false);setRollback('');setMessage('');if(accountId&&draftId){const k=key;void Promise.resolve().then(()=>backend().PublishState(draftId)).then(s=>{if(generation.current===request&&valid(s,k)&&!running.current)setState(s)}).catch(e=>{if(generation.current===request&&keyRef.current===k)setMessage(errText(e))})}},[key,saved]);
  const scoped=state?.account===accountId&&state?.draft_id===draftId?state:null;
  const task=scoped?.task,currentPlan=scoped?.plan?.revision===revision&&saved?scoped.plan:null;
  const pending=!!task&&!['verified','cancelled','conflict'].includes(task.status);
@@ -41,6 +43,6 @@ export default function PublishPane({draftId,revision,saved,accountId}:{draftId:
  <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>我明确授权上述真实云端操作，已确认账户权限和可能产生的费用，并确认源码可以对外运行。</label>
  <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
  {task?.status==='verified'&&<small className="sub">已核对版本标识及当前部署，不等同于真实公网访问测试。</small>}</>}
- {busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
+ {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </section>
 }

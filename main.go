@@ -28,12 +28,21 @@ import (
 var assets embed.FS
 
 type App struct {
-	service    *workbench.Service
-	drafts     *draft.Store
-	publishing *publish.Store
-	ctx        context.Context
-	ui         context.Context
-	localMu    sync.Mutex
+	service     *workbench.Service
+	drafts      *draft.Store
+	publishing  *publish.Store
+	ctx         context.Context
+	ui          context.Context
+	operationMu sync.Mutex
+}
+
+// The UI shares a single interaction gate; enforce the same invariant here
+// for callers that bypass the React controls. Never block a second action.
+func (a *App) begin() (func(), error) {
+	if !a.operationMu.TryLock() {
+		return nil, fmt.Errorf("另一项工作正在进行，请等待完成")
+	}
+	return a.operationMu.Unlock, nil
 }
 
 func (a *App) appContext() context.Context {
@@ -45,6 +54,11 @@ func (a *App) appContext() context.Context {
 func (a *App) ListDrafts() ([]draft.Summary, error)    { return a.drafts.List(a.appContext()) }
 func (a *App) GetDraft(id string) (draft.Draft, error) { return a.drafts.Get(a.appContext(), id) }
 func (a *App) SaveDraft(d draft.Draft) (draft.Draft, error) {
+	done, err := a.begin()
+	if err != nil {
+		return draft.Draft{}, err
+	}
+	defer done()
 	return a.drafts.Save(a.appContext(), d.ID, d.Revision, d.Name, d.Source, d.CompatibilityDate)
 }
 func (a *App) ImportWorker() (string, error) {
@@ -81,10 +95,11 @@ func (a *App) PreviewDraft(id string, revision int64, path string, confirmed boo
 	if !confirmed {
 		return localcheck.Preview{}, fmt.Errorf("请确认执行已保存的源码")
 	}
-	if !a.localMu.TryLock() {
-		return localcheck.Preview{}, fmt.Errorf("本地运行检查已在进行")
+	done, err := a.begin()
+	if err != nil {
+		return localcheck.Preview{}, err
 	}
-	defer a.localMu.Unlock()
+	defer done()
 	d, e := a.drafts.Get(a.appContext(), id)
 	if e != nil {
 		return localcheck.Preview{}, e
@@ -95,6 +110,11 @@ func (a *App) PreviewDraft(id string, revision int64, path string, confirmed boo
 	return localcheck.PreviewSource(a.appContext(), path, d.Source, d.CompatibilityDate)
 }
 func (a *App) PlanDraft(id string, revision int64) (draft.Plan, error) {
+	done, err := a.begin()
+	if err != nil {
+		return draft.Plan{}, err
+	}
+	defer done()
 	d, e := a.drafts.Get(a.appContext(), id)
 	if e != nil {
 		return draft.Plan{}, e
@@ -140,6 +160,11 @@ func (a *App) PublishState(id string) (publish.State, error) {
 	return c.Store.Load(ctx, c.Account, id)
 }
 func (a *App) PreparePublish(id string, revision int64, operation, target string) (publish.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return publish.State{}, err
+	}
+	defer done()
 	d, e := a.artifact(id, revision)
 	if e != nil {
 		return publish.State{}, e
@@ -151,6 +176,11 @@ func (a *App) PreparePublish(id string, revision int64, operation, target string
 	return c.Prepare(ctx, d, operation, target)
 }
 func (a *App) ExecutePublish(id string, revision int64, planID, digest, typedName string, accepted bool) (publish.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return publish.State{}, err
+	}
+	defer done()
 	d, e := a.artifact(id, revision)
 	if e != nil {
 		return publish.State{}, e
@@ -162,6 +192,11 @@ func (a *App) ExecutePublish(id string, revision int64, planID, digest, typedNam
 	return c.Execute(ctx, d, planID, digest, typedName, accepted)
 }
 func (a *App) ReconcilePublish(id string) (publish.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return publish.State{}, err
+	}
+	defer done()
 	ctx, c, e := a.publishSession()
 	if e != nil {
 		return publish.State{}, e
@@ -176,10 +211,11 @@ func (a *App) ChooseWorkerd() (string, error) {
 	return runtime.OpenFileDialog(a.ui, runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd", Filters: []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}})
 }
 func (a *App) LocalCheck(path string) (localcheck.Result, error) {
-	if !a.localMu.TryLock() {
-		return localcheck.Result{}, fmt.Errorf("本地运行检查已在进行")
+	done, err := a.begin()
+	if err != nil {
+		return localcheck.Result{}, err
 	}
-	defer a.localMu.Unlock()
+	defer done()
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -187,16 +223,53 @@ func (a *App) LocalCheck(path string) (localcheck.Result, error) {
 	return localcheck.Run(ctx, path)
 }
 
-func (a *App) Connect(token string) (workbench.Session, error)    { return a.service.Connect(token) }
-func (a *App) Disconnect()                                        { a.service.Disconnect() }
-func (a *App) SelectAccount(id string) (workbench.Session, error) { return a.service.SelectAccount(id) }
-func (a *App) ListWorkers() (workbench.WorkerList, error)         { return a.service.ListWorkers() }
+func (a *App) Connect(token string) (workbench.Session, error) {
+	done, err := a.begin()
+	if err != nil {
+		return workbench.Session{}, err
+	}
+	defer done()
+	return a.service.Connect(token)
+}
+func (a *App) Disconnect() error {
+	done, err := a.begin()
+	if err != nil {
+		return err
+	}
+	defer done()
+	a.service.Disconnect()
+	return nil
+}
+func (a *App) SelectAccount(id string) (workbench.Session, error) {
+	done, err := a.begin()
+	if err != nil {
+		return workbench.Session{}, err
+	}
+	defer done()
+	return a.service.SelectAccount(id)
+}
+func (a *App) ListWorkers() (workbench.WorkerList, error) { return a.service.ListWorkers() }
 func (a *App) ListVersions(name string) ([]workbench.Version, error) {
 	return a.service.ListVersions(name)
 }
 func (a *App) ListKV() (workbench.KVList, error)                  { return a.service.ListKV() }
 func (a *App) Preflight(name string) (workbench.Preflight, error) { return a.service.Preflight(name) }
 func (a *App) ListEvents() ([]workbench.Event, error)             { return a.service.ListEvents() }
+func (a *App) ListPublishEvents() ([]publish.Event, error) {
+	ctx, c, e := a.publishSession()
+	if e != nil {
+		return nil, e
+	}
+	return c.Store.Events(ctx, c.Account)
+}
+func (a *App) CloudConnection() (workbench.ConnectionCheck, error) {
+	done, err := a.begin()
+	if err != nil {
+		return workbench.ConnectionCheck{}, err
+	}
+	defer done()
+	return workbench.CheckConnection(a.appContext()), nil
+}
 
 func run() error {
 	// Portable mode is explicitly selected for tests or a writable USB/folder.
@@ -207,7 +280,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		data = filepath.Join(config, "CFWorkersWorkbench-R05-Test")
+		data = filepath.Join(config, "CFWorkersWorkbench-R05.1-Test")
 	}
 	if !filepath.IsAbs(data) {
 		return fmt.Errorf("CFWORKBENCH_DATA_DIR must be an absolute directory")
@@ -231,12 +304,12 @@ func run() error {
 	defer cancel()
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
 	return wails.Run(&options.App{
-		Title: "CF Workers Workbench - R05 test",
+		Title: "CF Workers Workbench - R05.1 test",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
 		OnStartup:   func(ui context.Context) { app.ui = ui },
-		OnShutdown:  func(context.Context) { app.Disconnect(); cancel() },
+		OnShutdown:  func(context.Context) { app.service.Disconnect(); cancel() },
 		Bind:        []interface{}{app},
 	})
 }
@@ -252,16 +325,26 @@ func main() {
 		self := &App{service: workbench.NewService(context.Background(), workbench.NewClient(), nil)}
 		_, authErr := self.Connect("test")
 		_, readErr := self.ListWorkers()
+		_, logErr := self.ListPublishEvents()
+		connection, _ := self.CloudConnection()
 		result, e := self.LocalCheck(os.Args[2])
 		database, dbErr := draft.Open(":memory:")
 		draftOK := false
 		previewStatus := 0
 		previewMatched := false
 		publishBlocked := false
+		concurrentBlocked := false
 		if dbErr == nil {
 			self.drafts = database
 			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R05 real draft',{status:201}); } };", CompatibilityDate: "2026-12-01"})
 			if saveErr == nil {
+				if release, lockErr := self.begin(); lockErr == nil {
+					_, editErr := self.SaveDraft(d)
+					disconnectErr := self.Disconnect()
+					_, publishErr := self.ExecutePublish(d.ID, d.Revision, "invalid", "invalid", "invalid", true)
+					concurrentBlocked = editErr != nil && disconnectErr != nil && publishErr != nil
+					release()
+				}
 				_, prepareErr := self.PreparePublish(d.ID, d.Revision, "create", "")
 				_, executeErr := self.ExecutePublish(d.ID, d.Revision, "invalid", "invalid", "invalid", true)
 				publishBlocked = prepareErr != nil && executeErr != nil
@@ -274,21 +357,24 @@ func main() {
 			database.Close()
 		}
 		report := struct {
-			Result                        localcheck.Result `json:"result"`
-			InvalidTokenBlocked           bool              `json:"invalid_token_blocked"`
-			UnauthenticatedReadBlocked    bool              `json:"unauthenticated_read_blocked"`
-			UnauthenticatedPublishBlocked bool              `json:"unauthenticated_publish_blocked"`
-			DraftSaveLoad                 bool              `json:"draft_save_load"`
-			DraftPreviewStatus            int               `json:"draft_preview_http_status"`
-			DraftPreviewMatched           bool              `json:"draft_preview_matched"`
-			Error                         string            `json:"error,omitempty"`
-		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil, UnauthenticatedPublishBlocked: publishBlocked, DraftSaveLoad: draftOK, DraftPreviewStatus: previewStatus, DraftPreviewMatched: previewMatched}
+			Result                        localcheck.Result         `json:"result"`
+			InvalidTokenBlocked           bool                      `json:"invalid_token_blocked"`
+			UnauthenticatedReadBlocked    bool                      `json:"unauthenticated_read_blocked"`
+			UnauthenticatedPublishBlocked bool                      `json:"unauthenticated_publish_blocked"`
+			UnauthenticatedLogBlocked     bool                      `json:"unauthenticated_log_blocked"`
+			ConcurrentOperationBlocked    bool                      `json:"concurrent_operation_blocked"`
+			Connection                    workbench.ConnectionCheck `json:"cloud_connection"`
+			DraftSaveLoad                 bool                      `json:"draft_save_load"`
+			DraftPreviewStatus            int                       `json:"draft_preview_http_status"`
+			DraftPreviewMatched           bool                      `json:"draft_preview_matched"`
+			Error                         string                    `json:"error,omitempty"`
+		}{Result: result, InvalidTokenBlocked: authErr != nil && authErr.Error() == "API Token 格式无效", UnauthenticatedReadBlocked: readErr != nil, UnauthenticatedPublishBlocked: publishBlocked, UnauthenticatedLogBlocked: logErr != nil, ConcurrentOperationBlocked: concurrentBlocked, Connection: connection, DraftSaveLoad: draftOK, DraftPreviewStatus: previewStatus, DraftPreviewMatched: previewMatched}
 		if e != nil {
 			report.Error = e.Error()
 		}
 		encodeErr := json.NewEncoder(f).Encode(report)
 		closeErr := f.Close()
-		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked || !draftOK || !previewMatched || !publishBlocked {
+		if e != nil || encodeErr != nil || closeErr != nil || !report.InvalidTokenBlocked || !report.UnauthenticatedReadBlocked || !report.UnauthenticatedLogBlocked || !draftOK || !previewMatched || !publishBlocked || !concurrentBlocked {
 			os.Exit(1)
 		}
 		return

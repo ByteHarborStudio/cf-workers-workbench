@@ -32,7 +32,7 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	lock.SetMaxOpenConns(1)
 	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
-	for _, q := range []string{"PRAGMA busy_timeout=3000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE IF NOT EXISTS release_state (account TEXT NOT NULL,draft TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,draft))", "CREATE TABLE IF NOT EXISTS release_event (id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL,draft TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,event TEXT NOT NULL)"} {
+	for _, q := range []string{"PRAGMA busy_timeout=3000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE IF NOT EXISTS release_state (account TEXT NOT NULL,draft TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,draft))", "CREATE TABLE IF NOT EXISTS release_event (id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL,draft TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP,event TEXT NOT NULL)", "CREATE INDEX IF NOT EXISTS release_event_scope ON release_event(account,id)"} {
 		if _, e = db.Exec(q); e != nil {
 			return fail(e)
 		}
@@ -46,6 +46,35 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 func (s *Store) Close() error { return errors.Join(s.db.Close(), s.lock.Close()) }
+
+// Only non-secret, account-scoped recorded transitions are surfaced. Never
+// return another account's records, source, token, or internal HTTP errors.
+type Event struct {
+	ID      int64  `json:"id"`
+	At      string `json:"at"`
+	DraftID string `json:"draft_id"`
+	Event   string `json:"event"`
+}
+
+func (s *Store) Events(ctx context.Context, account string) ([]Event, error) {
+	if !accountRE.MatchString(account) {
+		return nil, errors.New("invalid release scope")
+	}
+	rows, e := s.db.QueryContext(ctx, "SELECT id,at,draft,event FROM release_event WHERE account=? ORDER BY id DESC LIMIT 100", account)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := make([]Event, 0)
+	for rows.Next() {
+		var event Event
+		if e = rows.Scan(&event.ID, &event.At, &event.DraftID, &event.Event); e != nil {
+			return nil, e
+		}
+		out = append(out, event)
+	}
+	return out, rows.Err()
+}
 func (s *Store) withLock(ctx context.Context, fn func() error) error {
 	conn, e := s.lock.Conn(ctx)
 	if e != nil {
