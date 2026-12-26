@@ -20,7 +20,16 @@ useEffect(()=>{if(active)void run(refresh)},[active]);
 useEffect(()=>{setPlan(null)},[accountId]);
 function resetResults(){setPreview(null);setPlan(null);setConfirmed(false)}
 function edit<K extends 'name'|'source'|'compatibility_date'>(key:K,value:Draft[K],fromImport=false){if(gate.busy&&!fromImport)return;setDraft(d=>({...d,[key]:value}));setDirty(true);resetResults()}
-function loaded(d:Draft){setDraft(d);setChosen(d.id);setDirty(false);resetResults()}
+function loaded(d:Draft){
+  setDraft(d);
+  setChosen(d.id);
+  setDirty(false);
+  if(d.id){
+    const {source: _source,...summary}=d;
+    setList(items=>items.map(item=>item.id===summary.id?summary:item));
+  }
+  resetResults();
+}
 return <><h1>本地项目</h1>
 <section><div className="actions draft-toolbar"><select aria-label="打开本地草稿" value={chosen} disabled={busy||dirty} onChange={e=>setChosen(e.target.value)}><option value="">选择已保存草稿</option>{list.map(d=><option key={d.id} value={d.id}>{d.name} · 第 {d.revision} 版</option>)}</select><button disabled={busy||dirty||!chosen} onClick={()=>run(async()=>{loaded(await backend().GetDraft(chosen));setMessage('本地草稿已打开。')})}>打开</button><button disabled={busy||dirty} onClick={()=>{loaded(fresh());setMessage('新项目尚未保存。')}}>新建</button></div>
 <div className="draft-fields"><label>Worker 名称<input value={draft.name} disabled={!editable} onChange={e=>edit('name',e.target.value)} /></label><label>兼容日期<input type="date" value={draft.compatibility_date} disabled={!editable} onChange={e=>edit('compatibility_date',e.target.value)} /></label></div>
