@@ -93,6 +93,7 @@ type Task struct {
 	Status         string `json:"status"`
 	Pending        string `json:"pending"`
 	Diagnostic     string `json:"diagnostic,omitempty"`
+	CreateRejected bool   `json:"create_rejected,omitempty"`
 }
 type Endpoint struct {
 	URL     string `json:"url"`

@@ -283,8 +283,16 @@ func TestCreateRejectionRetainsSafeCloudDiagnostic(t *testing.T) {
 	}
 	s, e := store.Load(ctx, account, a.ID)
 	if e != nil || s.Task == nil || s.Task.Status != "recovery_required" ||
-		s.Task.Diagnostic != "Cloudflare 拒绝请求（HTTP 403，错误代码 10000）" || len(f.writes) != 0 {
+		!s.Task.CreateRejected || s.Task.Diagnostic != "Cloudflare 拒绝请求（HTTP 403，错误代码 10000）" || len(f.writes) != 0 {
 		t.Fatalf("unexpected rejection state %+v: %v", s.Task, e)
+	}
+	s, e = c.Reconcile(ctx, a.ID)
+	if e != nil || s.Task == nil || s.Task.Status != "cancelled" || s.Task.Pending != "" || s.Worker != "" || len(f.writes) != 0 {
+		t.Fatalf("read-only reconciliation did not resolve the rejected creation %+v: %v", s.Task, e)
+	}
+	newPlan := prepare(t, c, a, "create", "")
+	if newPlan.Worker == p.Worker || len(f.writes) != 0 {
+		t.Fatal("a new plan reused the rejected target or wrote to Cloudflare")
 	}
 }
 func TestUncertainWritesRecoveredWithoutReplay(t *testing.T) {

@@ -173,6 +173,8 @@ func (c Controller) Execute(ctx context.Context, a Artifact, id, digest, typedNa
 				return e
 			}
 			if e = c.API.Create(ctx, t.Worker, t.Marker, a); e != nil {
+				var rejection *cloudHTTPError
+				t.CreateRejected = errors.As(e, &rejection) && (rejection.status == 401 || rejection.status == 403)
 				return c.uncertain(ctx, s, e)
 			}
 			return c.observeActivation(ctx, s)
@@ -278,6 +280,7 @@ func (c Controller) observeActivation(ctx context.Context, s *State) error {
 	t.Pending = ""
 	t.Status = "verified"
 	t.Diagnostic = ""
+	t.CreateRejected = false
 	return c.Store.save(context.WithoutCancel(ctx), *s, "active_observed")
 }
 
@@ -294,6 +297,17 @@ func (c Controller) Reconcile(ctx context.Context, id string) (State, error) {
 		}
 		switch t.Pending {
 		case "create", "activate":
+			if t.Pending == "create" && t.CreateRejected {
+				exists, e := c.API.Exists(ctx, t.Worker)
+				if e != nil {
+					return e
+				}
+				if !exists {
+					t.Pending = ""
+					t.Status = "cancelled"
+					return c.Store.save(context.WithoutCancel(ctx), *s, "create_rejected_absent")
+				}
+			}
 			return c.observeActivation(ctx, s)
 		case "upload":
 			v, e := c.API.Find(ctx, t.Worker, t.Marker)
