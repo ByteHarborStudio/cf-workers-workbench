@@ -128,6 +128,7 @@ type Adapter interface {
 	Exists(context.Context, string) (bool, error)
 	Current(context.Context, string) (Active, error)
 	Endpoint(context.Context, string) (Endpoint, error)
+	EnableWorkersDev(context.Context, string) error
 	Version(context.Context, string, string) (RemoteVersion, error)
 	Find(context.Context, string, string) (*RemoteVersion, error)
 	Create(context.Context, string, string, Artifact) error

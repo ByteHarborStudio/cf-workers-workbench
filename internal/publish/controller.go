@@ -50,6 +50,43 @@ func (c Controller) baseline(ctx context.Context, s State) error {
 	}
 	return nil
 }
+
+func (c Controller) EnableWorkersDev(ctx context.Context, id, worker, deployment, version string, confirmed bool) (State, error) {
+	var endpoint Endpoint
+	state, err := c.with(ctx, id, func(s *State) error {
+		if !confirmed || worker != s.Worker || deployment != s.ActiveDeployment || version != s.ActiveVersion || s.Task == nil || s.Task.Status != "verified" {
+			return errors.New("请确认启用已核对的隔离 Worker 地址")
+		}
+		if err := c.baseline(ctx, *s); err != nil {
+			return err
+		}
+		current, err := c.API.Endpoint(ctx, worker)
+		if err != nil {
+			return err
+		}
+		if current.URL == "" {
+			return errors.New("Cloudflare 未返回可启用的 workers.dev 地址")
+		}
+		if current.Enabled {
+			endpoint = current
+			return nil
+		}
+		if err := c.API.EnableWorkersDev(ctx, worker); err != nil {
+			return err
+		}
+
+		endpoint, err = c.API.Endpoint(ctx, worker)
+		if err != nil || !endpoint.Enabled || endpoint.URL != current.URL {
+			return errors.New("地址启用结果尚未核对，请重新检查 workers.dev 地址")
+		}
+		return c.Store.save(context.WithoutCancel(ctx), *s, "workers_dev_enabled")
+	})
+	if err == nil {
+		state.Endpoint = &endpoint
+	}
+	return state, err
+}
+
 func (c Controller) Prepare(ctx context.Context, a Artifact, operation, target string) (State, error) {
 	if e := a.validate(); e != nil {
 		return State{}, e

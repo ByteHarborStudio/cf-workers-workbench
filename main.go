@@ -183,6 +183,18 @@ func (a *App) CheckWorkersDev(id string) (publish.State, error) {
 	state.Endpoint = &endpoint
 	return state, nil
 }
+func (a *App) EnableWorkersDev(id, worker, deployment, version string, confirmed bool) (publish.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return publish.State{}, err
+	}
+	defer done()
+	ctx, c, err := a.publishSession()
+	if err != nil {
+		return publish.State{}, err
+	}
+	return c.EnableWorkersDev(ctx, id, worker, deployment, version, confirmed)
+}
 func (a *App) PreparePublish(id string, revision int64, operation, target string) (publish.State, error) {
 	done, err := a.begin()
 	if err != nil {

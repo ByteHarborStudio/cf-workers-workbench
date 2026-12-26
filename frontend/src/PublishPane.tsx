@@ -4,7 +4,7 @@ type Plan={id:string;account:string;draft_id:string;worker:string;operation:stri
 type Version={id:string;marker:string;sha256:string;revision:number};
 type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string;diagnostic?:string};
 type State={account:string;draft_id:string;worker:string;active_deployment:string;active_version:string;versions:Version[];plan:Plan|null;task:Task|null;endpoint?:{url:string;enabled:boolean}};
-type API={PublishState(id:string):Promise<State>;CheckWorkersDev(id:string):Promise<State>;PreparePublish(id:string,revision:number,operation:string,target:string):Promise<State>;ExecutePublish(id:string,revision:number,planID:string,digest:string,typedName:string,accepted:boolean):Promise<State>;ReconcilePublish(id:string):Promise<State>};
+type API={PublishState(id:string):Promise<State>;CheckWorkersDev(id:string):Promise<State>;EnableWorkersDev(id:string,worker:string,deployment:string,version:string,confirmed:boolean):Promise<State>;PreparePublish(id:string,revision:number,operation:string,target:string):Promise<State>;ExecutePublish(id:string,revision:number,planID:string,digest:string,typedName:string,accepted:boolean):Promise<State>;ReconcilePublish(id:string):Promise<State>};
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 const names:Record<string,string>={create:'首次创建',update:'上传并激活新版本',rollback:'回滚'};
 const statuses:Record<string,string>={verified:'控制面核对通过',recovery_required:'写入结果待核对',writing:'存在未完成写入',confirmed:'已确认，尚未写入',uploaded:'已上传，尚未激活',conflict:'部署基线冲突',cancelled:'已停止，未重复写入'};
@@ -12,18 +12,19 @@ const errText=(e:unknown)=>typeof e==='string'?e:e instanceof Error?e.message:'�
 
 export default function PublishPane({draftId,revision,saved,accountId,gate,busy}:{draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean}){
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
+ const [publicConsent,setPublicConsent]=useState(false);
  const key=accountId+'|'+draftId+'|'+revision;
  const keyRef=useRef(key);keyRef.current=key;
  const running=useRef(false);
  const generation=useRef(0);
  function valid(s:State,k:string){return keyRef.current===k&&s.account===accountId&&s.draft_id===draftId}
  async function run(fn:()=>Promise<State>){
-  const release=gate.acquire();if(!release)return;running.current=true;setMessage('');const k=key;generation.current++;
+  const release=gate.acquire();if(!release)return;running.current=true;setMessage('');setPublicConsent(false);const k=key;generation.current++;
   try{const s=await fn();if(valid(s,k))setState(s);else if(keyRef.current===k)setMessage('账户或草稿范围已改变')}
   catch(e){if(keyRef.current===k){setMessage(errText(e));try{const s=await backend().PublishState(draftId);if(valid(s,k))setState(s)}catch{}}}
   finally{running.current=false;release()}
  }
- useEffect(()=>{const request=++generation.current;setState(null);setTyped('');setAccepted(false);setRollback('');setMessage('');if(accountId&&draftId){const k=key;void Promise.resolve().then(()=>backend().PublishState(draftId)).then(s=>{if(generation.current===request&&valid(s,k)&&!running.current)setState(s)}).catch(e=>{if(generation.current===request&&keyRef.current===k)setMessage(errText(e))})}},[key,saved]);
+ useEffect(()=>{const request=++generation.current;setState(null);setTyped('');setAccepted(false);setPublicConsent(false);setRollback('');setMessage('');if(accountId&&draftId){const k=key;void Promise.resolve().then(()=>backend().PublishState(draftId)).then(s=>{if(generation.current===request&&valid(s,k)&&!running.current)setState(s)}).catch(e=>{if(generation.current===request&&keyRef.current===k)setMessage(errText(e))})}},[key,saved]);
  const scoped=state?.account===accountId&&state?.draft_id===draftId?state:null;
  const task=scoped?.task,currentPlan=scoped?.plan?.revision===revision&&saved?scoped.plan:null;
  const pending=!!task&&!['verified','cancelled','conflict'].includes(task.status);
@@ -44,6 +45,9 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy}
  <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
  {task?.status==='verified'&&<><div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId))}>检查 workers.dev 地址</button></div>
  {scoped.endpoint&&<p>{scoped.endpoint.url?`${scoped.endpoint.enabled?'已启用':'未启用'} · ${scoped.endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
+ {scoped.endpoint?.url&&!scoped.endpoint.enabled&&<>
+ <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
+ <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent))}>启用 workers.dev 地址</button></>}
  <small className="sub">已核对版本标识及当前部署，不等同于真实公网访问测试。</small></>}</>}
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </section>

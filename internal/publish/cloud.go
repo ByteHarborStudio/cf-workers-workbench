@@ -136,6 +136,16 @@ func (c *Cloud) Endpoint(ctx context.Context, name string) (Endpoint, error) {
 	}
 	return worker.Subdomain, nil
 }
+
+func (c *Cloud) EnableWorkersDev(ctx context.Context, name string) error {
+	path, err := c.workerBase(name)
+	if err != nil {
+		return err
+	}
+	body := strings.NewReader(`{"subdomain":{"enabled":true}}`)
+	_, err = c.request(ctx, http.MethodPatch, path, "application/json", body, false)
+	return err
+}
 func (c *Cloud) Verify(ctx context.Context) error {
 	b, e := c.request(ctx, "GET", "/user/tokens/verify", "", nil, false)
 	if e != nil {

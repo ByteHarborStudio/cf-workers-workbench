@@ -31,14 +31,15 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type fake struct {
-	t        *testing.T
-	worker   string
-	current  Active
-	versions map[string]rawVersion
-	writes   []string
-	counter  int
-	fail     string
-	source   string
+	t               *testing.T
+	worker          string
+	current         Active
+	versions        map[string]rawVersion
+	writes          []string
+	counter         int
+	fail            string
+	source          string
+	endpointEnabled bool
 }
 
 func newFake(t *testing.T) *fake { return &fake{t: t, versions: map[string]rawVersion{}} }
@@ -87,8 +88,18 @@ func (f *fake) request(r *http.Request) (*http.Response, error) {
 	}
 	if modern && len(pieces) == 1 && r.Method == "GET" && name == f.worker {
 		return ok(map[string]any{"name": name, "subdomain": Endpoint{
-			URL: "https://" + name + ".fixture-account.workers.dev", Enabled: true,
+			URL: "https://" + name + ".fixture-account.workers.dev", Enabled: f.endpointEnabled,
 		}})
+	}
+	if modern && len(pieces) == 1 && r.Method == http.MethodPatch && name == f.worker {
+		var body map[string]map[string]bool
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 ||
+			len(body["subdomain"]) != 1 || !body["subdomain"]["enabled"] {
+			t.Fatal("unexpected workers.dev update payload")
+		}
+		f.endpointEnabled = true
+		f.writes = append(f.writes, "enable_workers_dev")
+		return ok(map[string]string{"name": name})
 	}
 	if r.Method == "PUT" || r.Method == "POST" && len(pieces) == 2 && pieces[1] == "versions" {
 		if modern {
@@ -250,7 +261,7 @@ func TestActualRESTContractCreateUpdateRollback(t *testing.T) {
 	verified(t, s, e)
 	first := s.ActiveVersion
 	endpoint, e := c.API.Endpoint(ctx, s.Worker)
-	if e != nil || !endpoint.Enabled || endpoint.URL != "https://"+s.Worker+".fixture-account.workers.dev" {
+	if e != nil || endpoint.Enabled || endpoint.URL != "https://"+s.Worker+".fixture-account.workers.dev" {
 		t.Fatalf("unexpected workers.dev endpoint %+v: %v", endpoint, e)
 	}
 	if f.source != a.Source {
@@ -268,6 +279,41 @@ func TestActualRESTContractCreateUpdateRollback(t *testing.T) {
 	verified(t, s, e)
 	if s.ActiveVersion != first || len(s.Versions) != 2 || strings.Join(f.writes, ",") != "create,upload,activate,activate" {
 		t.Fatalf("wrong rollback %+v %v", s, f.writes)
+	}
+}
+
+func TestEnableWorkersDevChecksConsentAndActiveVersion(t *testing.T) {
+	f := newFake(t)
+	c, store := open(t, filepath.Join(t.TempDir(), "release.sqlite"), f)
+	defer store.Close()
+	a := artifact(1)
+	p := prepare(t, c, a, "create", "")
+	s, err := execute(t, c, a, p)
+	verified(t, s, err)
+
+	if _, err = c.EnableWorkersDev(ctx, a.ID, s.Worker, s.ActiveDeployment, s.ActiveVersion, false); err == nil {
+		t.Fatal("activation accepted without consent")
+	}
+	if _, err = c.EnableWorkersDev(ctx, a.ID, s.Worker, s.ActiveDeployment, f.id(), true); err == nil {
+		t.Fatal("activation accepted a different confirmed version")
+	}
+	original := f.current
+	f.current.ID = f.id()
+	if _, err = c.EnableWorkersDev(ctx, a.ID, s.Worker, s.ActiveDeployment, s.ActiveVersion, true); err == nil {
+		t.Fatal("activation accepted a changed remote deployment")
+	}
+	f.current = original
+	if f.endpointEnabled || len(f.writes) != 1 {
+		t.Fatal("a rejected activation wrote to Cloudflare")
+	}
+	for i := 0; i < 2; i++ {
+		result, err := c.EnableWorkersDev(ctx, a.ID, s.Worker, s.ActiveDeployment, s.ActiveVersion, true)
+		if err != nil || result.Endpoint == nil || !result.Endpoint.Enabled || result.ActiveVersion != s.ActiveVersion {
+			t.Fatalf("unexpected public route state %+v: %v", result.Endpoint, err)
+		}
+	}
+	if len(f.writes) != 2 || f.writes[1] != "enable_workers_dev" {
+		t.Fatalf("unexpected write sequence %v", f.writes)
 	}
 }
 
