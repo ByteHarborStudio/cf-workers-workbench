@@ -6,19 +6,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
+
+	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
 )
 
 const origin = "https://api.cloudflare.com/client/v4"
 
 var tokenRE = regexp.MustCompile("^[A-Za-z0-9_-]{20,256}$")
+var subdomainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type Cloud struct {
 	account, token string
@@ -35,10 +39,20 @@ func NewCloud(account, token string) (*Cloud, error) {
 type envelope struct {
 	Success    bool
 	Result     json.RawMessage
+	Errors     []struct{ Code int }
 	ResultInfo struct {
 		TotalPages *int `json:"total_pages"`
 		TotalCount *int `json:"total_count"`
 	} `json:"result_info"`
+}
+
+type cloudHTTPError struct{ status, code int }
+
+func (e *cloudHTTPError) Error() string {
+	if e.code > 0 {
+		return fmt.Sprintf("Cloudflare 拒绝请求（HTTP %d，错误代码 %d）", e.status, e.code)
+	}
+	return fmt.Sprintf("Cloudflare 拒绝请求（HTTP %d）", e.status)
 }
 
 func (c *Cloud) request(ctx context.Context, method, path, contentType string, body io.Reader, createOnly bool) (envelope, error) {
@@ -62,7 +76,12 @@ func (c *Cloud) request(ctx context.Context, method, path, contentType string, b
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		return out, fmt.Errorf("Cloudflare 拒绝请求（HTTP %d）", r.StatusCode)
+		failure := &cloudHTTPError{status: r.StatusCode}
+		var response envelope
+		if json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&response) == nil && len(response.Errors) > 0 {
+			failure.code = response.Errors[0].Code
+		}
+		return out, failure
 	}
 	b, e := io.ReadAll(io.LimitReader(r.Body, (8<<20)+1))
 	if e != nil || len(b) > 8<<20 {
@@ -78,6 +97,44 @@ func (c *Cloud) base(name string) (string, error) {
 		return "", errors.New("not a generated isolated Worker")
 	}
 	return "/accounts/" + c.account + "/workers/scripts/" + name, nil
+}
+
+func (c *Cloud) workerBase(name string) (string, error) {
+	if !workerRE.MatchString(name) {
+		return "", errors.New("not a generated isolated Worker")
+	}
+	return "/accounts/" + c.account + "/workers/workers/" + name, nil
+}
+
+func (c *Cloud) Endpoint(ctx context.Context, name string) (Endpoint, error) {
+	path, err := c.workerBase(name)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	response, err := c.request(ctx, "GET", path, "", nil, false)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	var worker struct {
+		Name      string
+		Subdomain Endpoint
+	}
+	if json.Unmarshal(response.Result, &worker) != nil || worker.Name != name {
+		return Endpoint{}, errors.New("Worker 地址响应与隔离资源不匹配")
+	}
+	if worker.Subdomain.URL == "" {
+		return Endpoint{}, nil
+	}
+	address, err := url.Parse(worker.Subdomain.URL)
+	if err != nil || address.Scheme != "https" || address.User != nil || address.Host != address.Hostname() ||
+		(address.Path != "" && address.Path != "/") || address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
+		return Endpoint{}, errors.New("Worker 地址格式无效")
+	}
+	labels := strings.Split(address.Hostname(), ".")
+	if len(labels) != 4 || labels[0] != name || !subdomainLabel.MatchString(labels[1]) || labels[2] != "workers" || labels[3] != "dev" {
+		return Endpoint{}, errors.New("Worker 地址与预期的 workers.dev 域名不匹配")
+	}
+	return worker.Subdomain, nil
 }
 func (c *Cloud) Verify(ctx context.Context) error {
 	b, e := c.request(ctx, "GET", "/user/tokens/verify", "", nil, false)
@@ -159,7 +216,7 @@ func tag(v rawVersion) string {
 	return b
 }
 func (c *Cloud) Version(ctx context.Context, name, id string) (RemoteVersion, error) {
-	path, e := c.base(name)
+	path, e := c.workerBase(name)
 	if e != nil || !uuidRE.MatchString(id) {
 		return RemoteVersion{}, errors.New("invalid version scope")
 	}
@@ -174,7 +231,7 @@ func (c *Cloud) Version(ctx context.Context, name, id string) (RemoteVersion, er
 	return RemoteVersion{ID: id, Marker: tag(v)}, nil
 }
 func (c *Cloud) Find(ctx context.Context, name, marker string) (*RemoteVersion, error) {
-	path, e := c.base(name)
+	path, e := c.workerBase(name)
 	if e != nil || !markerRE.MatchString(marker) {
 		return nil, errors.New("invalid marker scope")
 	}

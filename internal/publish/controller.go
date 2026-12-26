@@ -173,7 +173,7 @@ func (c Controller) Execute(ctx context.Context, a Artifact, id, digest, typedNa
 				return e
 			}
 			if e = c.API.Create(ctx, t.Worker, t.Marker, a); e != nil {
-				return c.uncertain(ctx, s)
+				return c.uncertain(ctx, s, e)
 			}
 			return c.observeActivation(ctx, s)
 		case "update":
@@ -182,11 +182,11 @@ func (c Controller) Execute(ctx context.Context, a Artifact, id, digest, typedNa
 			}
 			version, e := c.API.Upload(ctx, t.Worker, t.Marker, a)
 			if e != nil || !uuidRE.MatchString(version) {
-				return c.uncertain(ctx, s)
+				return c.uncertain(ctx, s, e)
 			}
 			v, e := c.API.Version(ctx, t.Worker, version)
 			if e != nil || v.ID != version || v.Marker != t.Marker {
-				return c.uncertain(ctx, s)
+				return c.uncertain(ctx, s, e)
 			}
 			t.Version = version
 			t.Pending = ""
@@ -219,7 +219,7 @@ func (c Controller) Execute(ctx context.Context, a Artifact, id, digest, typedNa
 		}
 		deployment, e := c.API.Activate(ctx, t.Worker, t.Version)
 		if e != nil || !uuidRE.MatchString(deployment) || deployment == t.BaseDeployment {
-			return c.uncertain(ctx, s)
+			return c.uncertain(ctx, s, e)
 		}
 		t.Deployment = deployment
 		if e = c.Store.save(context.WithoutCancel(ctx), *s, "activation_ack"); e != nil {
@@ -233,8 +233,12 @@ func (c Controller) intent(ctx context.Context, s *State, kind string) error {
 	s.Task.Status = "writing"
 	return c.Store.save(ctx, *s, "intent_"+kind)
 }
-func (c Controller) uncertain(ctx context.Context, s *State) error {
+func (c Controller) uncertain(ctx context.Context, s *State, cause error) error {
 	s.Task.Status = "recovery_required"
+	var rejection *cloudHTTPError
+	if s.Task.Diagnostic == "" && errors.As(cause, &rejection) {
+		s.Task.Diagnostic = rejection.Error()
+	}
 	if e := c.Store.save(context.WithoutCancel(ctx), *s, "uncertain_"+s.Task.Pending); e != nil {
 		return e
 	}
@@ -251,17 +255,17 @@ func (c Controller) observeActivation(ctx context.Context, s *State) error {
 	t := s.Task
 	d, e := c.API.Current(ctx, t.Worker)
 	if e != nil || !uuidRE.MatchString(d.ID) || !uuidRE.MatchString(d.Version) || d.ID == t.BaseDeployment || t.Version != "" && d.Version != t.Version || t.Deployment != "" && d.ID != t.Deployment {
-		return c.uncertain(ctx, s)
+		return c.uncertain(ctx, s, e)
 	}
 	v, e := c.API.Version(ctx, t.Worker, d.Version)
 	if e != nil || v.ID != d.Version || v.Marker != t.Marker {
-		return c.uncertain(ctx, s)
+		return c.uncertain(ctx, s, e)
 	}
 	// Confirm active deployment and exact remote version tag. This is control
 	// plane verification only; no automatic HTTP request to the public Worker.
 	if old, ok := s.known(d.Version); ok {
 		if old.Marker != t.Marker || old.Hash != t.Hash {
-			return c.uncertain(ctx, s)
+			return c.uncertain(ctx, s, nil)
 		}
 	} else {
 		s.Versions = append(s.Versions, Version{ID: d.Version, Marker: t.Marker, Hash: t.Hash, Revision: t.Revision})
@@ -273,6 +277,7 @@ func (c Controller) observeActivation(ctx context.Context, s *State) error {
 	t.Deployment = d.ID
 	t.Pending = ""
 	t.Status = "verified"
+	t.Diagnostic = ""
 	return c.Store.save(context.WithoutCancel(ctx), *s, "active_observed")
 }
 
@@ -293,7 +298,7 @@ func (c Controller) Reconcile(ctx context.Context, id string) (State, error) {
 		case "upload":
 			v, e := c.API.Find(ctx, t.Worker, t.Marker)
 			if e != nil || v == nil || !uuidRE.MatchString(v.ID) || v.Marker != t.Marker {
-				return c.uncertain(ctx, s)
+				return c.uncertain(ctx, s, e)
 			}
 			t.Version = v.ID
 			t.Pending = ""

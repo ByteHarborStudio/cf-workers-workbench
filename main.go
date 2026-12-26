@@ -159,6 +159,30 @@ func (a *App) PublishState(id string) (publish.State, error) {
 	}
 	return c.Store.Load(ctx, c.Account, id)
 }
+func (a *App) CheckWorkersDev(id string) (publish.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return publish.State{}, err
+	}
+	defer done()
+	ctx, c, err := a.publishSession()
+	if err != nil {
+		return publish.State{}, err
+	}
+	state, err := c.Store.Load(ctx, c.Account, id)
+	if err != nil {
+		return publish.State{}, err
+	}
+	if state.Worker == "" || state.Task == nil || state.Task.Status != "verified" {
+		return publish.State{}, fmt.Errorf("请先核对隔离 Worker 的活动部署")
+	}
+	endpoint, err := c.API.Endpoint(ctx, state.Worker)
+	if err != nil {
+		return publish.State{}, err
+	}
+	state.Endpoint = &endpoint
+	return state, nil
+}
 func (a *App) PreparePublish(id string, revision int64, operation, target string) (publish.State, error) {
 	done, err := a.begin()
 	if err != nil {

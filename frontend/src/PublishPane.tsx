@@ -2,9 +2,9 @@ import {useEffect,useRef,useState} from 'react';
 import {ActionGate} from './actionGate';
 type Plan={id:string;account:string;draft_id:string;worker:string;operation:string;revision:number;sha256:string;compatibility_date:string;base_deployment:string;base_version:string;target:string;marker:string;expires:string;digest:string};
 type Version={id:string;marker:string;sha256:string;revision:number};
-type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string};
-type State={account:string;draft_id:string;worker:string;active_deployment:string;active_version:string;versions:Version[];plan:Plan|null;task:Task|null};
-type API={PublishState(id:string):Promise<State>;PreparePublish(id:string,revision:number,operation:string,target:string):Promise<State>;ExecutePublish(id:string,revision:number,planID:string,digest:string,typedName:string,accepted:boolean):Promise<State>;ReconcilePublish(id:string):Promise<State>};
+type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string;diagnostic?:string};
+type State={account:string;draft_id:string;worker:string;active_deployment:string;active_version:string;versions:Version[];plan:Plan|null;task:Task|null;endpoint?:{url:string;enabled:boolean}};
+type API={PublishState(id:string):Promise<State>;CheckWorkersDev(id:string):Promise<State>;PreparePublish(id:string,revision:number,operation:string,target:string):Promise<State>;ExecutePublish(id:string,revision:number,planID:string,digest:string,typedName:string,accepted:boolean):Promise<State>;ReconcilePublish(id:string):Promise<State>};
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 const names:Record<string,string>={create:'首次创建',update:'上传并激活新版本',rollback:'回滚'};
 const statuses:Record<string,string>={verified:'控制面核对通过',recovery_required:'写入结果待核对',writing:'存在未完成写入',confirmed:'已确认，尚未写入',uploaded:'已上传，尚未激活',conflict:'部署基线冲突',cancelled:'已停止，未重复写入'};
@@ -36,13 +36,15 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy}
  {!saved&&<small className="sub">先保存草稿后再发布。</small>}
  {accountId&&draftId&&<div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().PublishState(draftId))}>读取本地发布记录</button></div>}
  {scoped&&<><dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>
- {pending?<div className="result"><strong>写入结果不能确认，已阻止继续发布。</strong><p>核对操作只读取云端，不会重复上传或激活。</p><button disabled={busy} onClick={()=>run(()=>backend().ReconcilePublish(draftId))}>只读核对</button></div>:<><div className="actions"><button disabled={!canPlan||!!scoped.worker} onClick={()=>prepare('create')}>生成首次创建计划</button><button disabled={!canPlan||!scoped.worker} onClick={()=>prepare('update')}>生成更新计划</button></div>
+ {pending?<div className="result"><strong>写入结果不能确认，已阻止继续发布。</strong>{task.diagnostic&&<p>{task.diagnostic}</p>}<p>核对操作只读取云端，不会重复上传或激活。</p><button disabled={busy} onClick={()=>run(()=>backend().ReconcilePublish(draftId))}>只读核对</button></div>:<><div className="actions"><button disabled={!canPlan||!!scoped.worker} onClick={()=>prepare('create')}>生成首次创建计划</button><button disabled={!canPlan||!scoped.worker} onClick={()=>prepare('update')}>生成更新计划</button></div>
  {oldVersions.length>0&&<div className="actions draft-toolbar"><select aria-label="回滚历史版本" value={rollback} disabled={busy} onChange={e=>setRollback(e.target.value)}><option value="">选择已核对的历史版本</option>{oldVersions.map(v=><option value={v.id} key={v.id}>草稿第 {v.revision} 版 · {v.id.slice(0,8)}</option>)}</select><button disabled={!canPlan||!rollback} onClick={()=>prepare('rollback',rollback)}>生成回滚计划</button></div>}</>}
  {currentPlan&&!pending&&<div className="result"><h3>确认真实云端操作</h3><dl className="details"><dt>操作</dt><dd>{names[currentPlan.operation]??currentPlan.operation}</dd><dt>账户</dt><dd>{currentPlan.account}</dd><dt>Worker</dt><dd>{currentPlan.worker}</dd><dt>保存版本</dt><dd>{currentPlan.revision}</dd><dt>源码指纹</dt><dd>{currentPlan.sha256}</dd><dt>部署基线</dt><dd>{currentPlan.base_deployment||'新资源'}</dd>{currentPlan.target&&<><dt>回滚目标</dt><dd>{currentPlan.target}</dd></>}<dt>计划有效期</dt><dd>{new Date(currentPlan.expires).toLocaleString()}</dd></dl>
  <label>请完整输入隔离 Worker 名称<input value={typed} disabled={busy} placeholder={currentPlan.worker} onChange={e=>setTyped(e.target.value)}/></label>
  <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>我明确授权上述真实云端操作，已确认账户权限和可能产生的费用，并确认源码可以对外运行。</label>
  <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
- {task?.status==='verified'&&<small className="sub">已核对版本标识及当前部署，不等同于真实公网访问测试。</small>}</>}
+ {task?.status==='verified'&&<><div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId))}>检查 workers.dev 地址</button></div>
+ {scoped.endpoint&&<p>{scoped.endpoint.url?`${scoped.endpoint.enabled?'已启用':'未启用'} · ${scoped.endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
+ <small className="sub">已核对版本标识及当前部署，不等同于真实公网访问测试。</small></>}</>}
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </section>
 }

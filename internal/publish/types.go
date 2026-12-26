@@ -92,6 +92,11 @@ type Task struct {
 	Deployment     string `json:"deployment"`
 	Status         string `json:"status"`
 	Pending        string `json:"pending"`
+	Diagnostic     string `json:"diagnostic,omitempty"`
+}
+type Endpoint struct {
+	URL     string `json:"url"`
+	Enabled bool   `json:"enabled"`
 }
 type State struct {
 	Account          string    `json:"account"`
@@ -102,6 +107,7 @@ type State struct {
 	Versions         []Version `json:"versions"`
 	Plan             *Plan     `json:"plan"`
 	Task             *Task     `json:"task"`
+	Endpoint         *Endpoint `json:"endpoint,omitempty"`
 }
 
 func (s State) known(id string) (Version, bool) {
@@ -120,6 +126,7 @@ type Adapter interface {
 	Verify(context.Context) error
 	Exists(context.Context, string) (bool, error)
 	Current(context.Context, string) (Active, error)
+	Endpoint(context.Context, string) (Endpoint, error)
 	Version(context.Context, string, string) (RemoteVersion, error)
 	Find(context.Context, string, string) (*RemoteVersion, error)
 	Create(context.Context, string, string, Artifact) error

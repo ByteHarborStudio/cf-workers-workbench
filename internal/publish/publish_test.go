@@ -74,17 +74,33 @@ func (f *fake) request(r *http.Request) (*http.Response, error) {
 		}
 		return ok(rows)
 	}
+	modernBase := "/client/v4/accounts/" + account + "/workers/workers/"
+	modern := strings.HasPrefix(r.URL.Path, modernBase)
 	path := strings.TrimPrefix(r.URL.Path, base+"/")
+	if modern {
+		path = strings.TrimPrefix(r.URL.Path, modernBase)
+	}
 	pieces := strings.Split(path, "/")
 	name := pieces[0]
 	if !workerRE.MatchString(name) {
 		t.Fatal("non-isolated target")
 	}
+	if modern && len(pieces) == 1 && r.Method == "GET" && name == f.worker {
+		return ok(map[string]any{"name": name, "subdomain": Endpoint{
+			URL: "https://" + name + ".fixture-account.workers.dev", Enabled: true,
+		}})
+	}
 	if r.Method == "PUT" || r.Method == "POST" && len(pieces) == 2 && pieces[1] == "versions" {
+		if modern {
+			t.Fatal("unexpected write to the version read endpoint")
+		}
 		create := r.Method == "PUT"
 		if create {
 			if r.Header.Get("If-None-Match") != "*" || len(pieces) != 1 || f.worker != "" {
 				t.Fatal("unsafe create")
+			}
+			if f.fail == "reject_create" {
+				return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(`{"errors":[{"code":10000,"message":"raw error must not reach local state"}],"success":false}`))}, nil
 			}
 			f.worker = name
 			f.writes = append(f.writes, "create")
@@ -169,14 +185,14 @@ func (f *fake) request(r *http.Request) (*http.Response, error) {
 		}
 		return ok(map[string]string{"id": f.current.ID})
 	}
-	if len(pieces) == 2 && pieces[1] == "versions" && r.Method == "GET" {
+	if modern && len(pieces) == 2 && pieces[1] == "versions" && r.Method == "GET" {
 		rows := []any{}
 		for _, v := range f.versions {
 			rows = append(rows, v)
 		}
 		return ok(rows)
 	}
-	if len(pieces) == 3 && pieces[1] == "versions" && r.Method == "GET" {
+	if modern && len(pieces) == 3 && pieces[1] == "versions" && r.Method == "GET" {
 		v, found := f.versions[pieces[2]]
 		if !found {
 			t.Fatal("version not found")
@@ -233,6 +249,10 @@ func TestActualRESTContractCreateUpdateRollback(t *testing.T) {
 	s, e := execute(t, c, a, p)
 	verified(t, s, e)
 	first := s.ActiveVersion
+	endpoint, e := c.API.Endpoint(ctx, s.Worker)
+	if e != nil || !endpoint.Enabled || endpoint.URL != "https://"+s.Worker+".fixture-account.workers.dev" {
+		t.Fatalf("unexpected workers.dev endpoint %+v: %v", endpoint, e)
+	}
 	if f.source != a.Source {
 		t.Fatal("wrong first source")
 	}
@@ -248,6 +268,23 @@ func TestActualRESTContractCreateUpdateRollback(t *testing.T) {
 	verified(t, s, e)
 	if s.ActiveVersion != first || len(s.Versions) != 2 || strings.Join(f.writes, ",") != "create,upload,activate,activate" {
 		t.Fatalf("wrong rollback %+v %v", s, f.writes)
+	}
+}
+
+func TestCreateRejectionRetainsSafeCloudDiagnostic(t *testing.T) {
+	f := newFake(t)
+	f.fail = "reject_create"
+	c, store := open(t, filepath.Join(t.TempDir(), "release.sqlite"), f)
+	defer store.Close()
+	a := artifact(1)
+	p := prepare(t, c, a, "create", "")
+	if _, e := execute(t, c, a, p); e == nil {
+		t.Fatal("failed deployment appeared successful")
+	}
+	s, e := store.Load(ctx, account, a.ID)
+	if e != nil || s.Task == nil || s.Task.Status != "recovery_required" ||
+		s.Task.Diagnostic != "Cloudflare 拒绝请求（HTTP 403，错误代码 10000）" || len(f.writes) != 0 {
+		t.Fatalf("unexpected rejection state %+v: %v", s.Task, e)
 	}
 }
 func TestUncertainWritesRecoveredWithoutReplay(t *testing.T) {
