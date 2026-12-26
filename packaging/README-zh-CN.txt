@@ -1,0 +1,19 @@
+CF Workers Workbench R05.2 · Windows x64 预览版
+
+1. 将完整 ZIP 解压到可写目录。系统需要 Microsoft Edge WebView2 Runtime。
+2. 双击 CFWorkersWorkbench-R05.2-preview.exe。普通启动沿用 R05.1 的用户数据目录
+   %APPDATA%\CFWorkersWorkbench-R05.1-Test，可以继续使用已有普通模式草稿。
+3. 如需随解压目录保存数据，双击 Start-Portable.cmd。它使用本目录下的 data 文件夹。
+   R05.1 便携模式创建的数据仍在旧目录中。需要继承时先退出两版，再将旧 build\portable-data
+   文件夹复制到新解压目录并命名为 data。已有 data 时请先备份，避免覆盖另一套草稿。
+4. 账号授权页可以点“检查 Cloudflare 网络”。遇到窗口白屏时，双击
+   Check-Cloudflare-Network.cmd，查看 HTTP 状态或 DNS、TLS、连接、超时等诊断阶段。
+   脚本无需 Token，报告保存在系统临时目录。收到任意 HTTP 响应表示请求已到达 HTTPS 对端，
+   Token 有效性需要另外验证。“账号授权”页的 Token 只用于当前会话。
+
+云端项目页支持只读的 Worker 列表、版本、KV 和部署预检。本地项目页支持保存草稿、生成计划，
+安装并指定官方 workerd 后可运行草稿预览。若草稿日期超出该运行器支持的范围，应用会显示
+当前运行器支持的最新日期。软件运行无需 Go 或 Node，包内未捆绑 workerd。
+
+隔离发布目前是实验功能。创建、更新和回滚的测试覆盖模拟 API，真实账号和公网端点仍待验收。
+SHA256SUMS.txt 内有本包 EXE 的 SHA-256。当前 EXE 为未签名预览版。

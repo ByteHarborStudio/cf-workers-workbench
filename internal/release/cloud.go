@@ -18,6 +18,7 @@ import (
 )
 
 const origin = "https://api.cloudflare.com/client/v4"
+const healthCompatibilityDate = "2025-01-01"
 
 var tokenPattern = regexp.MustCompile("^[A-Za-z0-9_-]{20,256}$")
 var subdomainPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -125,7 +126,7 @@ func (a *CloudAdapter) Upload(ctx context.Context, g Gate, marker string) (Versi
 		_, e = p.Write(data)
 		return e
 	}
-	meta, _ := json.Marshal(map[string]any{"main_module": "worker.js", "compatibility_date": "2026-12-01", "annotations": map[string]string{"workers/tag": "r04-" + marker}})
+	meta, _ := json.Marshal(map[string]any{"main_module": "worker.js", "compatibility_date": healthCompatibilityDate, "annotations": map[string]string{"workers/tag": "r04-" + marker}})
 	output, _ := json.Marshal(map[string]any{"ok": true, "marker": marker})
 	source := []byte("export default {async fetch(r){return new URL(r.url).pathname==='/health'?Response.json(" + string(output) + "):new Response('Not found',{status:404});}}")
 	if err := part("metadata", "metadata.json", "application/json", meta); err != nil {

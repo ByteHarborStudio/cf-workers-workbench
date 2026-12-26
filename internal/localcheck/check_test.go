@@ -3,6 +3,7 @@ package localcheck
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -31,9 +32,13 @@ func TestActualDraftPreview(t *testing.T) {
 		t.Skip("official runtime not provided")
 	}
 	source := "export default { fetch() { return new Response('R04.2 draft preview',{status:201}); } };"
-	result, e := PreviewSource(context.Background(), p, source, "2026-12-01")
+	result, e := PreviewSource(context.Background(), p, source, SmokeCompatibilityDate, "/")
 	if e != nil || result.HTTPStatus != 201 || result.Body != "R04.2 draft preview" {
 		t.Fatalf("%+v %v", result, e)
 	}
 	t.Logf("real draft response: HTTP %d %q", result.HTTPStatus, result.Body)
+	_, e = PreviewSource(context.Background(), p, source, "2099-01-01", "/")
+	if e == nil || !strings.Contains(e.Error(), "最高支持兼容日期") {
+		t.Fatalf("expected an unsupported compatibility date error, got %v", e)
+	}
 }

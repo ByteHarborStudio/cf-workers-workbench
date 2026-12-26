@@ -1,6 +1,14 @@
-# CF Workers Workbench R05.1 — Go + Wails reliability candidate
+# CF Workers Workbench R05.2 — Windows packaging preview
 
-## Scope and changes
+## R05.2 packaging
+
+- Run `Package-Preview.ps1 -OutputDirectory <directory>` on Windows x64 to build, test and create the portable release ZIP. `-Offline` uses existing dependencies, and `-WorkerdPath <absolute path>` enables real local runtime tests.
+- Launch `CFWorkersWorkbench-R05.2-preview.exe` from the extracted ZIP. Normal launches preserve the R05.1 per-user data directory. `Start-Portable.cmd` instead stores data under `data` beside the executable.
+- `Check-Cloudflare-Network.cmd` runs the compiled application's token-free HTTPS diagnostic even if WebView2 cannot render. The equivalent CLI is `--check-cloud <new absolute report path>`. Exit codes are 0 for an HTTP response, 1 for a connection failure, and 2 for an argument or report error. An HTTP response only establishes reachability.
+- Local preview generates the native Cap'n Proto configuration required by `workerd serve`. A draft keeps its saved compatibility date. If the installed runtime is too old for that date, preview reports the newest date it supports.
+- The preview ZIP contains the executable, launch and diagnostic scripts, a Chinese quick-start guide and the EXE SHA-256. It requires WebView2. Optional workerd is installed separately.
+
+## R05.1 baseline scope and changes
 - Retains the R05 lightweight Windows desktop: embedded React frontend, Go + pure-Go SQLite, optional official workerd, no Rust/Node runtime or extra management server. Windows WebView2 remains required.
 - Single shared frontend operation gate across account, drafts, release and diagnostics; synchronous exclusion closes the double-click/rerender gap. Disable navigation, source edits, account and publication controls during active operations. Backend binding independently rejects concurrent account switch/disconnect, draft save, prepare/execute/reconcile and local check. The existing release SQLite interprocess guard still applies. An external application instance may edit a draft independently; publication uses the exact explicitly confirmed saved revision/hash snapshot, not live editor content.
 - Account-scoped persistent release state transitions now appear automatically in the task log; no tokens or source are exposed. KV also auto-loads on navigation. Superseded async publish-state reads do not overwrite newer action results; changing the draft's saved state clears typed confirmation and consent.
@@ -9,14 +17,14 @@
 
 ## Build and run
 - Run Build-Dev.ps1 with Go/npm; existing dependencies support -Offline and optional -WorkerdPath with official workerd absolute path. Build script includes frontend interaction unit tests, TypeScript/Vite and Go test suite.
-- Windows executable build/bin/CFWorkersWorkbench-R05.1-preview.exe; Start-R05.1-Test.cmd uses a separate portable data folder. Normal launch uses R05.1 test per-user config path, preserving earlier databases.
+- `Build-Dev.ps1` writes `build/bin/CFWorkersWorkbench-R05.2-preview.exe`. The legacy `Start-R05.1-Test.cmd` targets the previously built R05.1 binary. Use `Start-Portable.cmd` from the new ZIP to launch R05.2 in portable mode.
 - `--self-test <absolute workerd path> <new report file path>` invokes the actual compiled Go methods without requiring native desktop rendering. Network reachability is reported separately from local self-test success.
 
-## Verified 2026-12-24
+## R05.1 baseline verified 2026-12-24
 - TypeScript/Vite build passed. 24 top-level Go tests (6 existing recovery subtests) and 2 frontend ActionGate unit tests passed. New cases cover binding-level concurrency exclusion, persistent account-scoped release events, token-free connection check and sanitized error categorization. REST control-plane tests remain simulated.
 - Actual final Windows EXE self-test: exit 0, invalid token/read/publish/log requests blocked, concurrent binding operations blocked, draft save/load passed, real workerd HTTP 200 exact marker (144 ms), draft preview HTTP 201 exact body. Actual diagnostic: no HTTP response, connection failure after 15 ms. Direct curl also failed (exit 7 / HTTP 000).
 - Final executable Windows x64, 15,186,944 bytes (14.48 MiB), SHA256 CC36B73C94599F5482FB3EA5E4105BA4ECF5559F5A9855F5FBCB47783932C9E7.
 - Actual normal native EXE startup in a fresh isolated data directory created SQLite databases and WebView2 environment, then WebView2 process-failure kinds 6/1/0 were recorded. Managed desktop automation reports unusable CODEX_CLI_PATH; an isolated Chromium headless probe also failed at GPU process startup. Do not claim native UI click/renderer validation. No security settings weakened and only the test-owned native smoke process was stopped afterward.
 
-## Next mandatory gate
+## Remaining live validation
 Use normal Windows desktop/network environment to validate startup and token-free network diagnostic, then a limited API Token entered directly into the app (never chat). Live read-only listing and real isolated create/update/rollback, public endpoint health and cleanup need separate scoped authorization. No real Cloudflare resources have been written by these tests. Do not confuse local workerd and simulated REST tests with live cloud acceptance.

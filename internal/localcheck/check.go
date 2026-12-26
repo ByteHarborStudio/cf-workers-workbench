@@ -3,6 +3,7 @@
 package localcheck
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,9 +16,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// SmokeCompatibilityDate is used for the built-in tests, which need only basic
+// Worker APIs and must also work with a locally installed older runtime.
+const SmokeCompatibilityDate = "2025-01-01"
+
+var unsupportedDate = regexp.MustCompile(`newest date supported by this server binary is "(\d{4}-\d{2}-\d{2})"`)
+
+type workerdStderr struct{ prefix bytes.Buffer }
+
+func (log *workerdStderr) Write(p []byte) (int, error) {
+	const limit = 4096
+	n := min(len(p), limit-log.prefix.Len())
+	_, _ = log.prefix.Write(p[:n])
+	return len(p), nil
+}
 
 type Result struct {
 	Passed     bool   `json:"passed"`
@@ -72,7 +89,7 @@ func Run(ctx context.Context, path string) (Result, error) {
 	body, _ := json.Marshal(map[string]any{"ok": true, "marker": marker})
 	source := "export default {async fetch(r){return new URL(r.url).pathname==='/health'?Response.json(" + string(body) + "):new Response('Not found',{status:404});}}"
 	result := Result{Runtime: filepath.Base(exe)}
-	status, returned, err := runWorker(ctx, exe, source, "2026-12-01", "/health")
+	status, returned, err := runWorker(ctx, exe, source, SmokeCompatibilityDate, "/health")
 	result.DurationMS = time.Since(start).Milliseconds()
 	result.HTTPStatus = status
 	var response struct {
@@ -90,10 +107,10 @@ func Run(ctx context.Context, path string) (Result, error) {
 	return result, nil
 }
 
-// PreviewSource executes a saved single-module draft only on explicit request.
+// PreviewSource executes a saved single-module draft and requests a local route.
 // The child inherits no account token or proxy environment. User code itself
 // may still make outbound requests, so the UI explains that before execution.
-func PreviewSource(ctx context.Context, path, source, date string) (Preview, error) {
+func PreviewSource(ctx context.Context, path, source, date, route string) (Preview, error) {
 	start := time.Now()
 	exe, err := Resolve(path)
 	if err != nil {
@@ -105,7 +122,10 @@ func PreviewSource(ctx context.Context, path, source, date string) (Preview, err
 	if _, err = time.Parse("2006-01-02", date); err != nil {
 		return Preview{}, errors.New("兼容日期无效")
 	}
-	status, body, err := runWorker(ctx, exe, source, date, "/")
+	if !strings.HasPrefix(route, "/") {
+		return Preview{}, errors.New("本地请求路径无效")
+	}
+	status, body, err := runWorker(ctx, exe, source, date, route)
 	result := Preview{HTTPStatus: status, DurationMS: time.Since(start).Milliseconds(), Runtime: filepath.Base(exe)}
 	if len(body) > 4096 {
 		body = body[:4096]
@@ -124,8 +144,17 @@ func runWorker(ctx context.Context, exe, source, date, route string) (int, []byt
 	if err = os.WriteFile(filepath.Join(dir, "worker.js"), []byte(source), 0600); err != nil {
 		return 0, nil, err
 	}
-	cfg, _ := json.Marshal(map[string]any{"name": "workbench-local-check", "main": "worker.js", "compatibility_date": date, "no_bundle": true})
-	if err = os.WriteFile(filepath.Join(dir, "wrangler.json"), cfg, 0600); err != nil {
+	const config = `using Workerd = import "/workerd/workerd.capnp";
+
+const preview :Workerd.Config = (
+  services = [(name = "preview", worker = (
+    compatibilityDate = %q,
+    modules = [(name = "worker.js", esModule = embed "worker.js")],
+  ))],
+  sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "preview")],
+);
+`
+	if err = os.WriteFile(filepath.Join(dir, "config.capnp"), []byte(fmt.Sprintf(config, date)), 0600); err != nil {
 		return 0, nil, err
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -136,12 +165,13 @@ func runWorker(ctx context.Context, exe, source, date, route string) (int, []byt
 	l.Close()
 	runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, exe, "serve", "--socket-addr", "http="+addr, "wrangler.json")
+	cmd := exec.CommandContext(runCtx, exe, "serve", "--socket-addr", "http="+addr, "config.capnp")
 	cmd.Dir = dir
 	// Do not inherit API tokens, credentials or proxy settings into workerd.
 	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "WINDIR=" + os.Getenv("WINDIR"), "TEMP=" + dir, "TMP=" + dir, "PATH=" + filepath.Dir(exe), "HOME=" + dir}
 	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	var stderr workerdStderr
+	cmd.Stderr = &stderr
 	hideWindow(cmd)
 	if err = cmd.Start(); err != nil {
 		return 0, nil, errors.New("无法启动 workerd，请检查文件是否兼容本机系统")
@@ -186,7 +216,10 @@ func runWorker(ctx context.Context, exe, source, date, route string) (int, []byt
 		case e = <-done:
 			// Put the completion signal back for the deferred cleanup.
 			done <- e
-			return 0, nil, fmt.Errorf("workerd 提前退出：%v", e)
+			if match := unsupportedDate.FindStringSubmatch(stderr.prefix.String()); len(match) == 2 {
+				return 0, nil, fmt.Errorf("当前 workerd 最高支持兼容日期 %s；请更新运行器或调整草稿的兼容日期", match[1])
+			}
+			return 0, nil, fmt.Errorf("workerd 提前退出，请检查兼容日期和源码语法：%v", e)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

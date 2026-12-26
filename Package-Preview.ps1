@@ -1,0 +1,32 @@
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$Offline,
+    [string]$WorkerdPath = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+$archive = Join-Path $output 'CFWorkersWorkbench-R05.2-preview-win-x64.zip'
+if (Test-Path -LiteralPath $archive) { throw "Package already exists: $archive" }
+
+$target = go.exe env GOOS GOARCH
+if ($LASTEXITCODE -ne 0 -or ($target -join '/') -ne 'windows/amd64') {
+    throw 'The preview package requires a Windows x64 Go target.'
+}
+& (Join-Path $PSScriptRoot 'Build-Dev.ps1') -Offline:$Offline -WorkerdPath $WorkerdPath
+
+$stage = Join-Path $PSScriptRoot ('build\package\' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+$exeName = 'CFWorkersWorkbench-R05.2-preview.exe'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "build\bin\$exeName") -Destination $stage
+$files = 'Start-Portable.cmd', 'Check-Cloudflare-Network.cmd', 'README-zh-CN.txt'
+foreach ($file in $files) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "packaging\$file") -Destination $stage
+}
+
+$hash = (Get-FileHash -LiteralPath (Join-Path $stage $exeName) -Algorithm SHA256).Hash
+$checksums = Join-Path $stage 'SHA256SUMS.txt'
+Set-Content -LiteralPath $checksums -Encoding ascii -Value "$hash  $exeName"
+$entries = @($exeName) + $files + 'SHA256SUMS.txt'
+Compress-Archive -LiteralPath @($entries | ForEach-Object { Join-Path $stage $_ }) -DestinationPath $archive -CompressionLevel Optimal
+Get-FileHash -LiteralPath $archive -Algorithm SHA256

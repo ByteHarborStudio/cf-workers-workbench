@@ -68,7 +68,7 @@ func (f *fakeCloud) request(r *http.Request) (*http.Response, error) {
 			marker = "wrong"
 		}
 		if f.runtime != "" {
-			return actualWorkerResponse(t, f.runtime, f.scripts[f.active.Version], r.URL.RawQuery)
+			return actualWorkerResponse(t, r.Context(), f.runtime, f.scripts[f.active.Version], r.URL.RequestURI())
 		}
 		return res(map[string]any{"ok": true, "marker": marker}), nil
 	}

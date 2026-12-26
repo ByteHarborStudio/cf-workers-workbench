@@ -107,7 +107,7 @@ func (a *App) PreviewDraft(id string, revision int64, path string, confirmed boo
 	if d.Revision != revision {
 		return localcheck.Preview{}, fmt.Errorf("草稿已改变，请重新打开")
 	}
-	return localcheck.PreviewSource(a.appContext(), path, d.Source, d.CompatibilityDate)
+	return localcheck.PreviewSource(a.appContext(), path, d.Source, d.CompatibilityDate, "/")
 }
 func (a *App) PlanDraft(id string, revision int64) (draft.Plan, error) {
 	done, err := a.begin()
@@ -304,7 +304,7 @@ func run() error {
 	defer cancel()
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
 	return wails.Run(&options.App{
-		Title: "CF Workers Workbench - R05.1 test",
+		Title: "CF Workers Workbench - R05.2 preview",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
@@ -315,6 +315,12 @@ func run() error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--check-cloud" {
+		if len(os.Args) != 3 {
+			os.Exit(2)
+		}
+		os.Exit(runCloudDiagnostic(os.Args[2], workbench.CheckConnection))
+	}
 	// Exercise the same Go binding in the actual compiled EXE. Exclusive report
 	// creation prevents overwriting a pre-existing file or unrelated user data.
 	if len(os.Args) == 4 && os.Args[1] == "--self-test" {
@@ -336,7 +342,7 @@ func main() {
 		concurrentBlocked := false
 		if dbErr == nil {
 			self.drafts = database
-			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R05 real draft',{status:201}); } };", CompatibilityDate: "2026-12-01"})
+			d, saveErr := self.SaveDraft(draft.Draft{Name: "hello-worker", Source: "export default { fetch() { return new Response('R05 real draft',{status:201}); } };", CompatibilityDate: localcheck.SmokeCompatibilityDate})
 			if saveErr == nil {
 				if release, lockErr := self.begin(); lockErr == nil {
 					_, editErr := self.SaveDraft(d)
