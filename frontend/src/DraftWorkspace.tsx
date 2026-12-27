@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import PublishPane from './PublishPane';
+import NodeConfigPane from './NodeConfigPane';
 import {ActionGate} from './actionGate';
 import {desktopRuntime} from './desktopRuntime';
 
@@ -11,6 +12,7 @@ type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;Sav
   NewNodeDraft():Promise<{draft:Draft;key:string}>;
   ExportNodeLink(id:string,revision:number,key:string,protocol:string):Promise<string>;
   SaveClashConfig(id:string,revision:number,key:string):Promise<boolean>;
+  SaveSingBoxConfig(id:string,revision:number,key:string,protocol:string):Promise<boolean>;
 };
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 function fresh():Draft{return {id:'',name:'hello-worker',source:"export default {\n  async fetch(request) {\n    return new Response('Hello from Workers!', {\n      headers: { 'Content-Type': 'text/plain; charset=utf-8' },\n    });\n  },\n};\n",compatibility_date:new Date().toISOString().slice(0,10),revision:0,sha256:'',updated:''}}
@@ -20,8 +22,7 @@ const [draft,setDraft]=useState<Draft>(fresh),[list,setList]=useState<Summary[]>
 const accountRef=useRef(accountId);accountRef.current=accountId;
 const editable=!busy,saved=!!draft.id&&!dirty;
 const [nodeKey,setNodeKey]=useState('');
-const isNode=draft.source.startsWith('// CF Workers Workbench node v1\n');
-const canExportNode=saved&&!!accountId&&!!nodeKey.trim()&&!busy;
+const [isNode,setIsNode]=useState(false);
 async function run(fn:()=>Promise<void>){const release=gate.acquire();if(!release)return;try{await fn()}catch(e){setMessage(typeof e==='string'?e:e instanceof Error?e.message:'操作失败')}finally{release()}}
 async function refresh(){setList(await backend().ListDrafts())}
 useEffect(()=>{if(active)void run(refresh)},[active]);
@@ -30,6 +31,7 @@ function resetResults(){setPreview(null);setPlan(null);setConfirmed(false)}
 function edit<K extends 'name'|'source'|'compatibility_date'>(key:K,value:Draft[K],fromImport=false){if(gate.busy&&!fromImport)return;setDraft(d=>({...d,[key]:value}));setDirty(true);resetResults()}
 function loaded(d:Draft){
   if(d.id!==draft.id)setNodeKey('');
+  setIsNode(d.source.startsWith('// CF Workers Workbench node v1\n'));
   setDraft(d);
   setChosen(d.id);
   setDirty(false);
@@ -39,6 +41,31 @@ function loaded(d:Draft){
   }
   resetResults();
 }
+const editor=<>
+  <div className="draft-fields"><label>Worker 名称<input value={draft.name} disabled={!editable} onChange={e=>edit('name',e.target.value)} /></label><label>兼容日期<input type="date" value={draft.compatibility_date} disabled={!editable} onChange={e=>edit('compatibility_date',e.target.value)} /></label></div>
+  <label>入口源码（worker.js）<textarea className="source-editor" spellCheck={false} value={draft.source} disabled={!editable} onChange={e=>edit('source',e.target.value)} /></label>
+  <div className="actions"><button disabled={busy} onClick={()=>run(async()=>{const code=await backend().ImportWorker();if(code){edit('source',code,true);setMessage('文件已导入，请保存草稿。')}})}>导入 JS</button><button disabled={busy||!dirty&&!!draft.id} onClick={()=>run(async()=>{loaded(await backend().SaveDraft(draft));await refresh();setMessage('草稿已保存到本机。')})}>保存草稿</button>{dirty&&<button disabled={busy} onClick={()=>run(async()=>{loaded(draft.id?await backend().GetDraft(draft.id):fresh());setMessage('已放弃未保存修改。')})}>放弃未保存修改</button>}</div>
+  <small>{draft.id?`本地版本 ${draft.revision}${dirty?' · 有未保存修改':''}`:'新草稿 · 尚未保存'}。源码保存在本机，不要将 API Token 或生产密钥写进源码。</small>
+</>;
+const messageBox=<p role="status" className="status">{busy?'处理中…':message}</p>;
+const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy} nodeSHA256={isNode?draft.sha256:undefined}
+  renderClientConfig={isNode?reason=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
+    onCopyKey={()=>run(async()=>{
+      if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
+      setMessage('已复制节点 UUID。');
+    })}
+    onCopyLink={protocol=>run(async()=>{
+      const link=await backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol);
+      if(!await desktopRuntime()?.ClipboardSetText(link))throw new Error('无法写入剪贴板');
+      setMessage(`已复制 ${protocol==='vless'?'VLESS':'Trojan'} 链接，可导入 v2rayN。`);
+    })}
+    onSaveClash={()=>run(async()=>{
+      if(await backend().SaveClashConfig(draft.id,draft.revision,nodeKey))setMessage('已保存 Clash Meta / Mihomo YAML。');
+    })}
+    onSaveSingBox={protocol=>run(async()=>{
+      if(await backend().SaveSingBoxConfig(draft.id,draft.revision,nodeKey,protocol))setMessage(`已保存 sing-box ${protocol==='vless'?'VLESS':'Trojan'} JSON。`);
+    })}
+  />:undefined} />;
 return <><h1>本地项目</h1>
 <section><div className="actions draft-toolbar"><select aria-label="打开本地草稿" value={chosen} disabled={busy||dirty} onChange={e=>setChosen(e.target.value)}><option value="">选择已保存草稿</option>{list.map(d=><option key={d.id} value={d.id}>{d.name} · 第 {d.revision} 版</option>)}</select><button disabled={busy||dirty||!chosen} onClick={()=>run(async()=>{loaded(await backend().GetDraft(chosen));setMessage('本地草稿已打开。')})}>打开</button><button disabled={busy||dirty} onClick={()=>{loaded(fresh());setMessage('新项目尚未保存。')}}>新建</button></div>
 <div className="actions">
@@ -50,11 +77,9 @@ return <><h1>本地项目</h1>
     await refresh();
   })}>新建 Workers 节点</button>
 </div>
-<div className="draft-fields"><label>Worker 名称<input value={draft.name} disabled={!editable} onChange={e=>edit('name',e.target.value)} /></label><label>兼容日期<input type="date" value={draft.compatibility_date} disabled={!editable} onChange={e=>edit('compatibility_date',e.target.value)} /></label></div>
-<label>入口源码（worker.js）<textarea className="source-editor" spellCheck={false} value={draft.source} disabled={!editable} onChange={e=>edit('source',e.target.value)} /></label>
-<div className="actions"><button disabled={busy} onClick={()=>run(async()=>{const code=await backend().ImportWorker();if(code){edit('source',code,true);setMessage('文件已导入，请保存草稿。')}})}>导入 JS</button><button disabled={busy||!dirty&&!!draft.id} onClick={()=>run(async()=>{loaded(await backend().SaveDraft(draft));await refresh();setMessage('草稿已保存到本机。')})}>保存草稿</button>{dirty&&<button disabled={busy} onClick={()=>run(async()=>{loaded(draft.id?await backend().GetDraft(draft.id):fresh());setMessage('已放弃未保存修改。')})}>放弃未保存修改</button>}</div>
-<small>{draft.id?`本地版本 ${draft.revision}${dirty?' · 有未保存修改':''}`:'新草稿 · 尚未保存'}。源码保存在本机，不要将 API Token 或生产密钥写进源码。</small>
+{isNode?<details key={draft.id} className="node-source"><summary>Worker 源码与兼容日期{dirty?' · 有未保存修改':''}</summary>{editor}</details>:editor}
 </section>
+{isNode&&<>{publishPane}{messageBox}</>}
 <section><h2>本地预览</h2><p>通过官方 workerd 执行已保存的单模块源码，并显示一次真实 GET / 响应；无需 Cloudflare 账户，不提供云端绑定。</p>
 <label>workerd 路径<input value={runtimePath} disabled={busy} onChange={e=>{setRuntimePath(e.target.value);setPreview(null)}} placeholder="留空则从 PATH 查找"/></label>
 <div className="actions"><button disabled={busy} onClick={()=>run(async()=>{const path=await backend().ChooseWorkerd();if(path){setRuntimePath(path);setPreview(null)}})}>选择运行器</button></div>
@@ -62,29 +87,8 @@ return <><h1>本地项目</h1>
 <button disabled={busy||!saved||!confirmed} onClick={()=>run(async()=>{setPreview(null);setConfirmed(false);const r=await backend().PreviewDraft(draft.id,draft.revision,runtimePath.trim(),true);setPreview(r);setMessage('已收到真实本地 HTTP 响应。')})}>运行本地预览</button>
 {preview&&<div className="result"><strong>HTTP {preview.http_status} · {preview.duration_ms} ms</strong><pre className="response-body">{preview.body}{preview.truncated?'\n…（响应截断）':''}</pre><small>这是本地响应，不代表云端部署成功。</small></div>}
 </section>
-<section><h2>云端发布计划</h2><p>读取当前账户及目标 Worker 的实际状态，确认创建还是更新，并锁定本地源码版本。普通目标仅支持只读计划；隔离测试发布请使用下方独立流程。</p><button disabled={busy||!saved||!accountId} onClick={()=>run(async()=>{setPlan(null);const p=await backend().PlanDraft(draft.id,draft.revision);if(p.account!==accountRef.current)throw new Error('目标账户已改变，请重新预检');setPlan(p);setMessage('已生成只读发布计划。')})}>生成发布计划</button>{!accountId&&<small className="sub">请先进入账号授权，选择目标账户。</small>}
+<section><h2>云端发布计划</h2><p>读取当前账户及目标 Worker 的实际状态，核对草稿版本和发布条件。隔离发布请使用独立的节点部署或隔离发布区域。</p><button disabled={busy||!saved||!accountId} onClick={()=>run(async()=>{setPlan(null);const p=await backend().PlanDraft(draft.id,draft.revision);if(p.account!==accountRef.current)throw new Error('目标账户已改变，请重新预检');setPlan(p);setMessage('已生成只读发布计划。')})}>生成发布计划</button>{!accountId&&<small className="sub">请先进入账号授权，选择目标账户。</small>}
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
-<PublishPane draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}/>
-{isNode&&<section>
-  <h2>节点配置</h2>
-  <p>VLESS 和 Trojan 使用 WebSocket/TLS。发布后启用 workers.dev，即可导出客户端配置。</p>
-  <label>节点 UUID<input type="password" autoComplete="off" value={nodeKey} disabled={busy} onChange={e=>setNodeKey(e.target.value)} /></label>
-  <small>UUID 和导出的配置都可用于连接节点，请私下保存。重新打开草稿后可粘贴原 UUID。</small>
-  <div className="actions">
-    <button disabled={busy||!nodeKey.trim()} onClick={()=>run(async()=>{
-      if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
-      setMessage('已复制节点 UUID。');
-    })}>复制 UUID</button>
-    {(['vless','trojan'] as const).map(protocol=><button key={protocol} disabled={!canExportNode} onClick={()=>run(async()=>{
-      const link=await backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol);
-      if(!await desktopRuntime()?.ClipboardSetText(link))throw new Error('无法写入剪贴板');
-      setMessage(`已复制 ${protocol==='vless'?'VLESS':'Trojan'} 链接，可导入 v2rayN。`);
-    })}>复制 {protocol==='vless'?'VLESS':'Trojan'} 链接</button>)}
-    <button disabled={!canExportNode} onClick={()=>run(async()=>{
-      if(await backend().SaveClashConfig(draft.id,draft.revision,nodeKey))setMessage('已保存 Clash Meta / Mihomo YAML。');
-    })}>保存 Clash YAML</button>
-  </div>
-</section>}
-<p role="status" className="status">{busy?'处理中…':message}</p></>
+{!isNode&&<>{publishPane}{messageBox}</>}</>
 }

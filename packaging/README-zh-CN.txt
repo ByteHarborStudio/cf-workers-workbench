@@ -18,7 +18,9 @@ CF Workers Workbench R05.2 · Windows x64 预览版
 节点功能位于“本地项目”。点“新建 Workers 节点”后，复制并私下保存生成的 UUID。
 在“隔离云端发布”生成首次创建计划，核对目标账户和 Worker 后确认执行。
 Cloudflare 核对部署后，检查并启用该 Worker 的 workers.dev 地址。
-然后可分别复制 VLESS、Trojan 链接到 v2rayN，或保存一份 Clash Meta / Mihomo YAML。
+在“客户端配置”选择 v2rayN、Clash Meta / Mihomo 或 sing-box。
+v2rayN 可复制 VLESS 或 Trojan 链接。Clash 可保存 YAML，sing-box 可保存所选协议的 JSON。
+sing-box 配置默认在 127.0.0.1:2080 提供 HTTP/SOCKS 入口，不改动系统代理。
 两种协议通过 WebSocket/TLS 承载 TCP。配置中含有可连接节点的凭据，请勿公开。
 客户端实际传输成功才证明节点连通。普通 HTTPS 检查用于排查接入问题。
 SHA256SUMS.txt 内有本包 EXE 的 SHA-256。当前 EXE 为未签名预览版。

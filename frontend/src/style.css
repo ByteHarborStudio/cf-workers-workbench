@@ -2,3 +2,12 @@
 .sub{display:block;color:#a9bed1;font-size:12px}.shell{display:grid;grid-template-columns:185px minmax(0,1fr);min-height:calc(100vh - 85px)}.sidebar{padding:18px 10px;border-right:1px solid #354a60;background:#152431}.sidebar button{width:100%;text-align:left;margin:5px 0;background:transparent;border-color:transparent}.sidebar button.active{background:#294a67;color:#d0eaff}main{width:100%;padding:20px 25px;margin:0 auto}.item{gap:10px;align-items:center}.item div:first-child{flex:1;min-width:0}.result{background:#111e29;padding:12px;border-radius:6px;color:#d8e6ee}.status{border-top:1px solid #354a60;padding-top:12px}@media(max-width:760px){.shell{grid-template-columns:130px minmax(0,1fr)}main{padding:16px}.actions,.item{flex-wrap:wrap}}
 .details{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;margin:14px 0}.details dt{color:#a9bed1}.details dd{margin:0;overflow-wrap:anywhere}.result h2{font-size:17px;margin:0 0 8px}.result{margin-top:16px}.actions button{white-space:nowrap}
 .draft-toolbar{align-items:center}.draft-toolbar select{min-width:0;flex:1;margin:0}.draft-fields{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:16px}.source-editor{display:block;width:100%;min-height:260px;resize:vertical;padding:12px;margin-top:7px;border:1px solid #45627e;border-radius:5px;background:#102030;color:#e8eef6;font:13px/1.6 Consolas,monospace;tab-size:2}.confirm-label{display:flex;align-items:center;gap:8px}.confirm-label input{width:auto;display:inline-block;flex:none;margin:0}.response-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:13px/1.5 Consolas,monospace;background:#102030;padding:12px;border-radius:5px}@media(max-width:760px){.draft-fields{grid-template-columns:1fr}}
+.node-connection-grid{display:grid;gap:14px}
+.node-connection-grid .result{min-width:0;margin-top:0;padding:16px;border:1px solid #354a60}
+.node-connection-grid .result h3{margin:0 0 8px;font-size:16px}
+.node-connection-grid .result p{overflow-wrap:anywhere}
+.node-connection-grid .actions{flex-wrap:wrap}
+.node-client-selects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));column-gap:12px}
+.node-secondary{background:transparent}
+.node-source summary{color:#b5c7d7;cursor:pointer}
+@media(min-width:1040px){.node-connection-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

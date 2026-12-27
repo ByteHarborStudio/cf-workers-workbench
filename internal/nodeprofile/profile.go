@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -65,9 +66,48 @@ func Format(format, endpoint, key, source, label string) (string, error) {
 		return link.String(), nil
 	case "mihomo":
 		return fmt.Sprintf(mihomoProfile, strconv.Quote(label+"-vless"), strconv.Quote(label+"-trojan"), host, id.String(), VLESSPath, TrojanPath), nil
+	case "sing-box-vless":
+		return singBoxProfile("vless", host, "uuid", id.String(), VLESSPath)
+	case "sing-box-trojan":
+		return singBoxProfile("trojan", host, "password", id.String(), TrojanPath)
 	default:
 		return "", errors.New("不支持的节点配置格式")
 	}
+}
+
+func singBoxProfile(protocol, host, credentialName, credential, path string) (string, error) {
+	profile := map[string]any{
+		"dns": map[string]any{
+			"servers": []map[string]string{{"type": "local", "tag": "system-dns"}},
+			"final":   "system-dns",
+		},
+		"inbounds": []map[string]any{{
+			"type":             "mixed",
+			"tag":              "local-proxy",
+			"listen":           "127.0.0.1",
+			"listen_port":      2080,
+			"set_system_proxy": false,
+		}},
+		"outbounds": []map[string]any{{
+			"type":            protocol,
+			"tag":             "workers-node",
+			"server":          host,
+			"server_port":     443,
+			"network":         "tcp",
+			"domain_resolver": "system-dns",
+			credentialName:    credential,
+			"tls":             map[string]any{"enabled": true, "server_name": host},
+			"transport": map[string]any{
+				"type": "ws", "path": path, "headers": map[string]string{"Host": host},
+			},
+		}},
+		"route": map[string]string{"final": "workers-node"},
+	}
+	encoded, err := json.MarshalIndent(profile, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(encoded) + "\n", nil
 }
 
 const mihomoProfile = `mixed-port: 7890

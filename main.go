@@ -99,6 +99,23 @@ func (a *App) ExportNodeLink(id string, rev int64, key, protocol string) (string
 }
 
 func (a *App) SaveClashConfig(id string, rev int64, key string) (bool, error) {
+	return a.saveNodeConfig(id, rev, key, "mihomo", runtime.SaveDialogOptions{
+		Title: "保存 Clash Meta / Mihomo 配置", DefaultFilename: "workers-node.yaml",
+		Filters: []runtime.FileFilter{{DisplayName: "YAML", Pattern: "*.yaml;*.yml"}},
+	})
+}
+
+func (a *App) SaveSingBoxConfig(id string, rev int64, key, protocol string) (bool, error) {
+	if protocol != "vless" && protocol != "trojan" {
+		return false, fmt.Errorf("不支持的 sing-box 协议类型")
+	}
+	return a.saveNodeConfig(id, rev, key, "sing-box-"+protocol, runtime.SaveDialogOptions{
+		Title: "保存 sing-box 配置", DefaultFilename: "workers-node-" + protocol + ".json",
+		Filters: []runtime.FileFilter{{DisplayName: "JSON", Pattern: "*.json"}},
+	})
+}
+
+func (a *App) saveNodeConfig(id string, rev int64, key, format string, options runtime.SaveDialogOptions) (bool, error) {
 	done, err := a.begin()
 	if err != nil {
 		return false, err
@@ -107,14 +124,11 @@ func (a *App) SaveClashConfig(id string, rev int64, key string) (bool, error) {
 	if a.ui == nil {
 		return false, fmt.Errorf("桌面文件选择器尚未就绪")
 	}
-	config, err := a.nodeConfiguration(id, rev, key, "mihomo")
+	config, err := a.nodeConfiguration(id, rev, key, format)
 	if err != nil {
 		return false, err
 	}
-	filename, err := runtime.SaveFileDialog(a.ui, runtime.SaveDialogOptions{
-		Title: "保存 Clash Meta / Mihomo 配置", DefaultFilename: "workers-node.yaml",
-		Filters: []runtime.FileFilter{{DisplayName: "YAML", Pattern: "*.yaml;*.yml"}},
-	})
+	filename, err := runtime.SaveFileDialog(a.ui, options)
 	if err != nil || filename == "" {
 		return false, err
 	}

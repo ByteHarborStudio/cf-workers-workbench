@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ActionGate} from './actionGate';
 import {connectionLabels,type ConnectionCheck} from './connection';
 import {desktopRuntime} from './desktopRuntime';
@@ -19,7 +19,9 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-export default function PublishPane({draftId,revision,saved,accountId,gate,busy}:{draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean}){
+type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeSHA256?:string;renderClientConfig?:(blockedReason:string)=>ReactNode};
+
+export default function PublishPane({draftId,revision,saved,accountId,gate,busy,nodeSHA256,renderClientConfig}:Props){
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
  const [publicConsent,setPublicConsent]=useState(false);
  const [copyMessage,setCopyMessage]=useState('');
@@ -48,7 +50,25 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy}
   }catch{if(keyRef.current===key)setCopyMessage('无法写入剪贴板。');}
  }
  function prepare(op:string,target=''){setTyped('');setAccepted(false);void run(()=>backend().PreparePublish(draftId,revision,op,target))}
- return <section><h2>隔离云端发布（实验性）</h2>
+ const verified=task?.status==='verified';
+ const activeHash=scoped?.versions?.find(version=>version.id===scoped.active_version)?.sha256;
+ const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!verified||activeHash!==nodeSHA256?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled?'请先检查并启用 workers.dev 地址。':'';
+ const endpointPanel=scoped&&verified&&<div className="result node-address">
+   <h3>workers.dev 公网地址</h3>
+   {endpoint&&<p>{endpoint.url?`${endpoint.enabled?'已启用':'未启用'} · ${endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
+   <div className="actions">
+     <button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId))}>检查 workers.dev 地址</button>
+     {endpoint?.url&&<button disabled={busy} onClick={()=>void copyAddress(endpoint.url)}>复制地址</button>}
+     {endpoint?.enabled&&<button disabled={busy} onClick={()=>run(()=>backend().ProbeWorkersDev(draftId))}>验证公网 HTTPS</button>}
+   </div>
+   {endpoint?.url&&!endpoint.enabled&&<>
+     <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
+     <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent))}>启用 workers.dev 地址</button>
+   </>}
+   {scoped.reachability&&<p role="status">{publicResult(scoped.reachability)}</p>}
+   {copyMessage&&<p role="status">{copyMessage}</p>}
+ </div>;
+ return <section><h2>{renderClientConfig?'节点部署与连接':'隔离云端发布（实验性）'}</h2>
  <p>发布范围限于工作台随机命名的隔离 Worker。上线操作可能产生 Cloudflare 账单费用。</p>
  {!accountId&&<small className="sub">请连接具有目标账户 Workers 权限的受限 Token。</small>}
  {!saved&&<small className="sub">先保存草稿后再发布。</small>}
@@ -60,20 +80,11 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy}
  <label>请完整输入隔离 Worker 名称<input value={typed} disabled={busy} placeholder={currentPlan.worker} onChange={e=>setTyped(e.target.value)}/></label>
  <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>我明确授权上述真实云端操作，已确认账户权限和可能产生的费用，并确认源码可以对外运行。</label>
  <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
- {task?.status==='verified'&&<div className="result">
- <h3>workers.dev 公网地址</h3>
- {endpoint&&<p>{endpoint.url?`${endpoint.enabled?'已启用':'未启用'} · ${endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
- <div className="actions">
- <button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId))}>检查 workers.dev 地址</button>
- {endpoint?.url&&<button disabled={busy} onClick={()=>void copyAddress(endpoint.url)}>复制地址</button>}
- {endpoint?.enabled&&<button disabled={busy} onClick={()=>run(()=>backend().ProbeWorkersDev(draftId))}>验证公网 HTTPS</button>}
- </div>
- {endpoint?.url&&!endpoint.enabled&&<>
- <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
- <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent))}>启用 workers.dev 地址</button></>}
- {scoped.reachability&&<p role="status">{publicResult(scoped.reachability)}</p>}
- {copyMessage&&<p role="status">{copyMessage}</p>}
- </div>}</>}
+ </>}
+ {renderClientConfig?<div className="node-connection-grid">
+   {endpointPanel||<div className="result node-address"><h3>workers.dev 公网地址</h3><p>核对活动版本后可检查并启用地址。</p></div>}
+   {renderClientConfig(exportBlockedReason)}
+ </div>:endpointPanel}
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </section>
 }
