@@ -19,6 +19,7 @@ import (
 )
 
 const MaxSource = 512 << 10
+const nodeSourcePrefix = "// CF Workers Workbench node v1\n"
 
 var namePattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$")
 var idPattern = regexp.MustCompile("^[a-f0-9]{32}$")
@@ -39,6 +40,7 @@ type Summary struct {
 	Revision          int64  `json:"revision"`
 	SHA256            string `json:"sha256"`
 	Updated           string `json:"updated"`
+	IsNode            bool   `json:"is_node"`
 }
 
 type Store struct{ db *sql.DB }
@@ -77,7 +79,7 @@ func Validate(name, source, date string) error {
 	return nil
 }
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,name,compatibility_date,revision,sha256,updated FROM drafts ORDER BY updated DESC,id LIMIT 500")
+	rows, err := s.db.QueryContext(ctx, "SELECT id,name,compatibility_date,revision,sha256,updated,instr(source,?)=1 FROM drafts ORDER BY updated DESC,id LIMIT 500", nodeSourcePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +87,7 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 	out := make([]Summary, 0)
 	for rows.Next() {
 		var v Summary
-		if err = rows.Scan(&v.ID, &v.Name, &v.CompatibilityDate, &v.Revision, &v.SHA256, &v.Updated); err != nil {
+		if err = rows.Scan(&v.ID, &v.Name, &v.CompatibilityDate, &v.Revision, &v.SHA256, &v.Updated, &v.IsNode); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

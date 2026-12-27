@@ -15,7 +15,7 @@ CF Workers Workbench R05.2 · Windows x64 预览版
 安装并指定官方 workerd 后可运行草稿预览。若草稿日期超出该运行器支持的范围，应用会显示
 当前运行器支持的最新日期。软件运行无需 Go 或 Node，包内未捆绑 workerd。
 
-节点功能位于“本地项目”。点“新建 Workers 节点”后，按工作区顺序操作。
+在左侧打开“节点工作区”。点“新建 Workers 节点”后，按工作区顺序操作。
 1. 验证 API Token 并选择 Cloudflare 账户，再返回节点工作区。
 2. 生成首次创建计划，核对目标账户和自动生成的 Worker 名称，勾选确认后点击执行。
 3. 核对活动版本后，检查并启用该 Worker 的 workers.dev 地址，运行 HTTPS 检查。

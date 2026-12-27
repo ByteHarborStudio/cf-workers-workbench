@@ -57,46 +57,60 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  const activeHash=scoped?.versions?.find(version=>version.id===scoped.active_version)?.sha256;
  const nodePublished=saved&&verified&&activeHash===nodeWorkflow?.sourceHash;
  const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled?'请先检查并启用 workers.dev 地址。':'';
- const activeStep=!accountId?1:!nodePublished?2:!endpoint?.enabled?3:4;
+ const probe=scoped?.reachability;
+ const httpsPassed=!!probe?.reachable&&probe.http_status>=200&&probe.http_status<300;
+ const activeStep=!accountId?1:!nodePublished?2:!endpoint?.enabled||!httpsPassed?3:4;
+ const httpsStatus=probe?(httpsPassed?'已收到成功响应':probe.reachable?`HTTP ${probe.http_status}`:connectionLabels[probe.stage]??'检查失败'):'尚未检查';
  const endpointPanel=scoped&&verified&&<div className="result node-address">
    {!nodeWorkflow&&<h3>workers.dev 公网地址</h3>}
    {endpoint&&<p>{endpoint.url?`${endpoint.enabled?'已启用':'未启用'} · ${endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
    <div className="actions">
-     <button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId),'address')}>检查 workers.dev 地址</button>
-     {endpoint?.url&&<button disabled={busy} onClick={()=>void copyAddress(endpoint.url)}>复制地址</button>}
+     <button className={endpoint?.url?'secondary-button':undefined} disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId),'address')}>检查 workers.dev 地址</button>
+     {endpoint?.url&&<button className="secondary-button" disabled={busy} onClick={()=>void copyAddress(endpoint.url)}>复制地址</button>}
      {endpoint?.enabled&&<button disabled={busy} onClick={()=>run(()=>backend().ProbeWorkersDev(draftId),'address')}>验证公网 HTTPS</button>}
    </div>
    {endpoint?.url&&!endpoint.enabled&&<>
      <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
      <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent),'address')}>启用 workers.dev 地址</button>
    </>}
-   {scoped.reachability&&<p role="status">{publicResult(scoped.reachability)}</p>}
+   {probe&&<p className="probe-result" data-passed={httpsPassed} role="status">{publicResult(probe)}</p>}
    {copyMessage&&<p role="status">{copyMessage}</p>}
  </div>;
+ const deploymentDetails=scoped&&<dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>;
+ const refreshLocal=accountId&&draftId&&<button className="secondary-button" disabled={busy} onClick={()=>run(()=>backend().PublishState(draftId))}>读取本地发布记录</button>;
  const deployment=<>
  <p>发布范围限于工作台随机命名的隔离 Worker。上线操作可能产生 Cloudflare 账单费用。</p>
  {!accountId&&<small className="sub">请先连接具有目标账户 Workers 权限的 Token。</small>}
  {!saved&&<small className="sub">先保存草稿后再发布。</small>}
- {accountId&&draftId&&<div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().PublishState(draftId))}>读取本地发布记录</button></div>}
- {scoped&&<><dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>
- {pending?<div className="result"><strong>写入结果不能确认，已阻止继续发布。</strong>{task.diagnostic&&<p>{task.diagnostic}</p>}<p>核对操作只读取云端，不会重复上传或激活。</p><button disabled={busy} onClick={()=>run(()=>backend().ReconcilePublish(draftId))}>只读核对</button></div>:<><div className="actions"><button disabled={!canPlan||!!scoped.worker} onClick={()=>prepare('create')}>生成首次创建计划</button><button disabled={!canPlan||!scoped.worker} onClick={()=>prepare('update')}>生成更新计划</button></div>
+ {!nodeWorkflow&&<>{refreshLocal&&<div className="actions">{refreshLocal}</div>}{deploymentDetails}</>}
+ {nodeWorkflow&&scoped?.worker&&<p className="deployment-summary"><code>{scoped.worker}</code>{task&&<span>{statuses[task.status]??task.status}</span>}</p>}
+ {scoped&&<>
+ {pending?<div className="result"><strong>写入结果不能确认，已阻止继续发布。</strong>{task.diagnostic&&<p>{task.diagnostic}</p>}<p>核对操作只读取云端，不会重复上传或激活。</p><button disabled={busy} onClick={()=>run(()=>backend().ReconcilePublish(draftId))}>只读核对</button></div>:<><div className="actions">{(!nodeWorkflow||!scoped.worker)&&<button disabled={!canPlan||!!scoped.worker} onClick={()=>prepare('create')}>生成首次创建计划</button>}{(!nodeWorkflow||scoped.worker)&&<button disabled={!canPlan||!scoped.worker} onClick={()=>prepare('update')}>生成更新计划</button>}</div>
  {oldVersions.length>0&&<div className="actions draft-toolbar"><select aria-label="回滚历史版本" value={rollback} disabled={busy} onChange={e=>setRollback(e.target.value)}><option value="">选择已核对的历史版本</option>{oldVersions.map(v=><option value={v.id} key={v.id}>草稿第 {v.revision} 版 · {v.id.slice(0,8)}</option>)}</select><button disabled={!canPlan||!rollback} onClick={()=>prepare('rollback',rollback)}>生成回滚计划</button></div>}</>}
  {currentPlan&&!pending&&<div className="result"><h3>确认真实云端操作</h3><dl className="details"><dt>操作</dt><dd>{names[currentPlan.operation]??currentPlan.operation}</dd><dt>账户</dt><dd>{currentPlan.account}</dd><dt>Worker</dt><dd>{currentPlan.worker}</dd><dt>保存版本</dt><dd>{currentPlan.revision}</dd><dt>源码指纹</dt><dd>{currentPlan.sha256}</dd><dt>部署基线</dt><dd>{currentPlan.base_deployment||'新资源'}</dd>{currentPlan.target&&<><dt>回滚目标</dt><dd>{currentPlan.target}</dd></>}<dt>计划有效期</dt><dd>{new Date(currentPlan.expires).toLocaleString()}</dd></dl>
  <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAcceptedDigest(e.target.checked?currentPlan.digest:'')}/>我确认对上方账户和 Worker 执行所示操作，已核对权限、可能产生的费用及源码对外运行的条件。</label>
  <button disabled={busy||!accepted} onClick={()=>void run(()=>backend().ExecutePublish(draftId,revision,currentPlan.id,currentPlan.digest,currentPlan.worker,accepted))}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
- </>}</>;
+ </>}
+ {nodeWorkflow&&refreshLocal&&<details className="deployment-details"><summary>部署与版本详情</summary>{deploymentDetails}<div className="actions">{refreshLocal}</div></details>}
+ </>;
  const feedback=<>
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </>;
  if(!nodeWorkflow)return <section><h2>隔离云端发布（实验性）</h2>{deployment}{endpointPanel}{feedback}</section>;
  return <section className="node-workflow" aria-labelledby="node-workflow-title">
-   <h2 id="node-workflow-title">节点部署与连接</h2>
+   <div className="workflow-heading"><h2 id="node-workflow-title">节点部署与连接</h2><span className="step-count">第 {activeStep} 步，共 4 步</span></div>
+   <dl className="workflow-status">
+     <div><dt>活动部署</dt><dd data-state={nodePublished?'good':'neutral'}>{nodePublished?'已核对当前版本':'待核对'}</dd></div>
+     <div><dt>公网地址</dt><dd data-state={endpoint?.enabled?'good':'neutral'}>{endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查'}</dd></div>
+     <div><dt>公网 HTTPS</dt><dd data-state={probe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
+     <div><dt>客户端配置</dt><dd data-state={exportBlockedReason?'neutral':'ready'}>{exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
+   </dl>
    <ol className="node-steps" role="list">
      <li aria-current={activeStep===1?'step':undefined}>
        <h3>连接 Cloudflare 账户</h3>
        <div className="node-account">
          <p>{accountId?`目标账户 · ${nodeWorkflow.accountName||accountId}`:'验证 API Token 并选择要部署节点的账户。'}</p>
-         <button className="node-secondary" disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
+         <button className={accountId?'secondary-button':undefined} disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
        </div>
      </li>
      <li aria-current={activeStep===2?'step':undefined}>

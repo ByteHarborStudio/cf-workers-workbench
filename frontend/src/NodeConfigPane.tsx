@@ -37,7 +37,7 @@ export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink
       {client==='v2rayn'&&<button disabled={!canExport} onClick={()=>onCopyLink(protocol)}>复制链接</button>}
       {client==='mihomo'&&<button disabled={!canExport} onClick={onSaveClash}>保存 YAML</button>}
       {client==='sing-box'&&<button disabled={!canExport} onClick={()=>onSaveSingBox(protocol)}>保存 JSON</button>}
-      <button className="node-secondary" disabled={busy||!hasKey} onClick={onCopyKey}>复制 UUID</button>
+      <button className="secondary-button" disabled={busy||!hasKey} onClick={onCopyKey}>复制 UUID</button>
     </div>
     <small>{blockedReason||(!hasKey?'请粘贴该节点的 UUID。':'配置含节点凭据，请私下保存。')}</small>
     {!blockedReason&&<p>把配置导入所选客户端，再通过该节点发起一次请求，确认能收到预期响应。</p>}

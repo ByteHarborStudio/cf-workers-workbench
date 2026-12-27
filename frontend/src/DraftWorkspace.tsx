@@ -5,7 +5,7 @@ import {ActionGate} from './actionGate';
 import {desktopRuntime} from './desktopRuntime';
 
 type Draft={id:string;name:string;source:string;compatibility_date:string;revision:number;sha256:string;updated:string};
-type Summary=Omit<Draft,'source'>;
+type Summary=Omit<Draft,'source'>&{is_node:boolean};
 type Preview={http_status:number;body:string;duration_ms:number;truncated:boolean;runtime:string};
 type Plan={draft_id:string;revision:number;name:string;account:string;source_sha256:string;source_bytes:number;compatibility_date:string;operation:string;deployment:{id:string;versions:{id:string;percentage:number|null}[]}|null;listing_complete:boolean;can_execute:boolean;blockers:string[];expires:string;digest:string};
 type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;SaveDraft(d:Draft):Promise<Draft>;ImportWorker():Promise<string>;ChooseWorkerd():Promise<string>;PreviewDraft(id:string,revision:number,path:string,confirmed:boolean):Promise<Preview>;PlanDraft(id:string,revision:number):Promise<Plan>;
@@ -17,9 +17,9 @@ type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;Sav
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 function fresh():Draft{return {id:'',name:'hello-worker',source:"export default {\n  async fetch(request) {\n    return new Response('Hello from Workers!', {\n      headers: { 'Content-Type': 'text/plain; charset=utf-8' },\n    });\n  },\n};\n",compatibility_date:new Date().toISOString().slice(0,10),revision:0,sha256:'',updated:''}}
 
-type Props={active:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean};
+type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean};
 
-export default function DraftWorkspace({active,accountId,accountName,openAccount,gate,busy}:Props){
+export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy}:Props){
 const [draft,setDraft]=useState<Draft>(fresh),[list,setList]=useState<Summary[]>([]),[chosen,setChosen]=useState(''),[dirty,setDirty]=useState(false),[message,setMessage]=useState('新建或打开本地 Worker 草稿。'),[runtimePath,setRuntimePath]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plan,setPlan]=useState<Plan|null>(null);
 const accountRef=useRef(accountId);accountRef.current=accountId;
 const editable=!busy,saved=!!draft.id&&!dirty;
@@ -33,13 +33,14 @@ function resetResults(){setPreview(null);setPlan(null);setConfirmed(false)}
 function edit<K extends 'name'|'source'|'compatibility_date'>(key:K,value:Draft[K],fromImport=false){if(gate.busy&&!fromImport)return;setDraft(d=>({...d,[key]:value}));setDirty(true);resetResults()}
 function loaded(d:Draft){
   if(d.id!==draft.id)setNodeKey('');
-  setIsNode(d.source.startsWith('// CF Workers Workbench node v1\n'));
+  const node=d.source.startsWith('// CF Workers Workbench node v1\n');
+  setIsNode(node);
   setDraft(d);
   setChosen(d.id);
   setDirty(false);
   if(d.id){
     const {source: _source,...summary}=d;
-    setList(items=>items.map(item=>item.id===summary.id?summary:item));
+    setList(items=>items.map(item=>item.id===summary.id?{...summary,is_node:node}:item));
   }
   resetResults();
 }
@@ -69,17 +70,23 @@ const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} save
     })}
   />}:undefined} />;
 const draftToolbar=
-<section><div className="actions draft-toolbar"><select aria-label="打开本地草稿" value={chosen} disabled={busy||dirty} onChange={e=>setChosen(e.target.value)}><option value="">选择已保存草稿</option>{list.map(d=><option key={d.id} value={d.id}>{d.name} · 第 {d.revision} 版</option>)}</select><button disabled={busy||dirty||!chosen} onClick={()=>run(async()=>{loaded(await backend().GetDraft(chosen));setMessage('本地草稿已打开。')})}>打开</button><button disabled={busy||dirty} onClick={()=>{loaded(fresh());setMessage('新项目尚未保存。')}}>新建</button></div>
-<div className="actions">
+<section className={nodeMode?'workspace-picker':undefined}><div className="actions draft-toolbar">
+  <select aria-label={nodeMode?'打开节点草稿':'打开本地草稿'} value={chosen} disabled={busy||dirty} onChange={e=>setChosen(e.target.value)}>
+    <option value="">{nodeMode?'选择已保存的节点':'选择已保存草稿'}</option>
+    {list.filter(item=>item.is_node===nodeMode).map(d=><option key={d.id} value={d.id}>{d.name} · 第 {d.revision} 版</option>)}
+  </select>
+  <button className="secondary-button" disabled={busy||dirty||!chosen} onClick={()=>run(async()=>{loaded(await backend().GetDraft(chosen));setMessage(nodeMode?'节点草稿已打开。':'本地草稿已打开。')})}>打开</button>
+  {!nodeMode&&<button disabled={busy||dirty} onClick={()=>{loaded(fresh());setMessage('新项目尚未保存。')}}>新建</button>}
+  {nodeMode&&
   <button disabled={busy||dirty} onClick={()=>run(async()=>{
     const node=await backend().NewNodeDraft();
     loaded(node.draft);
     setNodeKey(node.key);
     setMessage('节点草稿已保存。复制并妥善保存本次生成的节点 UUID。');
     await refresh();
-  })}>新建 Workers 节点</button>
+  })}>新建 Workers 节点</button>}
 </div>
-{!isNode&&editor}
+{!isNode&&(!nodeMode||draft.id)&&editor}
 </section>;
 const tools=<>
 <section><h2>本地预览</h2><p>通过官方 workerd 执行已保存的单模块源码，并显示一次真实 GET / 响应；无需 Cloudflare 账户，不提供云端绑定。</p>
@@ -93,9 +100,10 @@ const tools=<>
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
 </>;
-return <><h1>{isNode?`Workers 节点 · ${draft.name}`:'本地项目'}</h1>
+return <><div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
+{nodeMode&&<p>{draft.id?`当前草稿 · ${draft.name} · 第 ${draft.revision} 版`:'打开已保存的节点，或新建节点开始部署。'}</p>}</div>
 {draftToolbar}
-{isNode?<>{publishPane}{messageBox}<details key={draft.id} className="node-advanced">
+{nodeMode&&!draft.id?<>{!accountId&&<section className="node-empty"><h2>连接 Cloudflare 账户</h2><p>连接后可以生成部署计划、查看公网入口和导出配置。</p><button className="secondary-button" disabled={busy} onClick={openAccount}>前往账号授权</button></section>}{busy&&messageBox}</>:isNode?<>{publishPane}{messageBox}<details key={draft.id} className="node-advanced">
   <summary>高级工具 · 源码、本地预览与部署预检{dirty?' · 有未保存修改':''}</summary>
   <section><h2>Worker 源码与兼容日期</h2>{editor}</section>
   {tools}
