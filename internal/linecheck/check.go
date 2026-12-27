@@ -55,12 +55,21 @@ type checker struct {
 // CheckWorkersDev evaluates the addresses returned by DNS for a verified
 // workers.dev endpoint. The caller supplies the URL of the current deployment.
 func CheckWorkersDev(ctx context.Context, endpoint string) (Report, error) {
+	return checkEndpoint(ctx, endpoint, false)
+}
+
+// CheckVerifiedEndpoint accepts a custom Worker hostname verified by the caller.
+func CheckVerifiedEndpoint(ctx context.Context, endpoint string) (Report, error) {
+	return checkEndpoint(ctx, endpoint, true)
+}
+
+func checkEndpoint(ctx context.Context, endpoint string, custom bool) (Report, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.User != nil ||
 		u.Host != u.Hostname() || (u.Path != "" && u.Path != "/") ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		!validWorkersHost(u.Hostname()) {
-		return Report{}, errors.New("节点线路检测需要已启用的 workers.dev HTTPS 地址")
+		u.Host == "" || (!custom && !validWorkersHost(u.Hostname())) {
+		return Report{}, errors.New("节点线路检测需要已核对的 HTTPS 地址")
 	}
 	check := checker{lookup: net.DefaultResolver.LookupNetIP, probe: probePath}
 	return check.run(ctx, u.Hostname()), nil

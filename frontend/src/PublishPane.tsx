@@ -3,6 +3,7 @@ import {ActionGate} from './actionGate';
 import {connectionLabels,type ConnectionCheck} from './connection';
 import {desktopRuntime} from './desktopRuntime';
 import NodeLineCheck from './NodeLineCheck';
+import CustomDomainPane, {type DomainTarget} from './CustomDomainPane';
 type Plan={id:string;account:string;draft_id:string;worker:string;operation:string;revision:number;sha256:string;compatibility_date:string;base_deployment:string;base_version:string;target:string;marker:string;expires:string;digest:string};
 type Version={id:string;marker:string;sha256:string;revision:number};
 type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string;diagnostic?:string};
@@ -20,13 +21,14 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;clientConfig:(blockedReason:string)=>ReactNode};
+type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
 type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeWorkflow?:NodeWorkflow};
 
 export default function PublishPane({draftId,revision,saved,accountId,gate,busy,nodeWorkflow}:Props){
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[acceptedDigest,setAcceptedDigest]=useState(''),[rollback,setRollback]=useState('');
  const [publicConsent,setPublicConsent]=useState(false);
  const [copyMessage,setCopyMessage]=useState('');
+ const [domainChoice,setDomainChoice]=useState<{key:string; target:DomainTarget}>();
  const [feedbackStep,setFeedbackStep]=useState<'deployment'|'address'>('deployment');
  const key=accountId+'|'+draftId+'|'+revision;
  const keyRef=useRef(key);keyRef.current=key;
@@ -57,10 +59,12 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  const verified=task?.status==='verified';
  const activeHash=scoped?.versions?.find(version=>version.id===scoped.active_version)?.sha256;
  const nodePublished=saved&&verified&&activeHash===nodeWorkflow?.sourceHash;
- const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled?'请先检查并启用 workers.dev 地址。':'';
+ const domainKey=`${key}|${scoped?.active_version}|${scoped?.active_deployment}`;
+ const customTarget=domainChoice?.key===domainKey?domainChoice.target:undefined;
+ const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled&&!customTarget?'请先启用 workers.dev 地址或绑定自定义测试域名。':'';
  const probe=scoped?.reachability;
  const httpsPassed=!!probe?.reachable&&probe.http_status>=200&&probe.http_status<300;
- const activeStep=!accountId?1:!nodePublished?2:!endpoint?.enabled||!httpsPassed?3:4;
+ const activeStep=!accountId?1:!nodePublished?2:customTarget||endpoint?.enabled&&httpsPassed?4:3;
  const httpsStatus=probe?(httpsPassed?'已收到成功响应':probe.reachable?`HTTP ${probe.http_status}`:connectionLabels[probe.stage]??'检查失败'):'尚未检查';
  const endpointPanel=scoped&&verified&&<div className="result node-address">
    {!nodeWorkflow&&<h3>workers.dev 公网地址</h3>}
@@ -102,8 +106,8 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
    <div className="workflow-heading"><h2 id="node-workflow-title">节点部署与连接</h2><span className="step-count">第 {activeStep} 步，共 4 步</span></div>
    <dl className="workflow-status">
      <div><dt>活动部署</dt><dd data-state={nodePublished?'good':'neutral'}>{nodePublished?'已核对当前版本':'待核对'}</dd></div>
-     <div><dt>公网地址</dt><dd data-state={endpoint?.enabled?'good':'neutral'}>{endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查'}</dd></div>
-     <div><dt>公网 HTTPS</dt><dd data-state={probe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
+     <div><dt>公网地址</dt><dd data-state={customTarget||endpoint?.enabled?'good':'neutral'}>{customTarget?.hostname??(endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查')}</dd></div>
+     <div><dt>workers.dev HTTPS</dt><dd data-state={probe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
      <div><dt>客户端配置</dt><dd data-state={exportBlockedReason?'neutral':'ready'}>{exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
    </dl>
    <ol className="node-steps" role="list">
@@ -120,15 +124,19 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        {feedbackStep==='deployment'&&feedback}
      </li>
      <li aria-current={activeStep===3?'step':undefined}>
-       <h3>检查 workers.dev 公网地址</h3>
+       <h3>配置并检查公网入口</h3>
        {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
        {endpoint?.enabled&&<small>HTTPS 检查验证公网入口。节点连通需在客户端实测。</small>}
-       {nodePublished&&endpoint?.enabled&&<NodeLineCheck key={`${key}|${scoped?.active_version}|${endpoint.url}`} draftId={draftId} revision={revision} gate={gate} busy={busy}/>}
+       {nodePublished&&<CustomDomainPane key={domainKey} id={draftId} revision={revision} gate={gate} busy={busy}
+         selected={customTarget} onSelect={target=>setDomainChoice(target?{key:domainKey,target}:undefined)}/>}
+       {nodePublished&&(customTarget||endpoint?.enabled)&&<NodeLineCheck key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}
+         draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget}/>}
        {feedbackStep==='address'&&feedback}
      </li>
      <li aria-current={activeStep===4?'step':undefined}>
        <h3>导出配置并在客户端验证</h3>
-       {nodeWorkflow.clientConfig(exportBlockedReason)}
+       {customTarget&&<p>配置地址 · {customTarget.hostname}</p>}
+       {nodeWorkflow.clientConfig(exportBlockedReason, customTarget)}
      </li>
    </ol>
  </section>;

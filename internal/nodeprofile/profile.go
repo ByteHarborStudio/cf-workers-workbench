@@ -41,14 +41,25 @@ func workerSource(id uuid.UUID) string {
 // Format produces a client configuration for an active HTTPS Worker.
 // The UUID is a client credential. Only its verifier belongs in Worker source.
 func Format(format, endpoint, key, source, label string) (string, error) {
+	return formatEndpoint(format, endpoint, key, source, label, false)
+}
+
+// FormatForVerifiedDomain is for a custom hostname already verified by the caller.
+func FormatForVerifiedDomain(format, endpoint, key, source, label string) (string, error) {
+	return formatEndpoint(format, endpoint, key, source, label, true)
+}
+
+func formatEndpoint(format, endpoint, key, source, label string, custom bool) (string, error) {
 	trimmed := strings.TrimSpace(key)
 	id, err := uuid.Parse(trimmed)
 	if err != nil || id.Version() != 4 || id.Variant() != uuid.RFC4122 || !strings.EqualFold(id.String(), trimmed) || workerSource(id) != source {
 		return "", errors.New("节点 UUID 与已发布的节点源码不匹配")
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.User != nil || !strings.HasSuffix(u.Hostname(), ".workers.dev") || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", errors.New("节点需要已启用的 workers.dev HTTPS 地址")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != u.Hostname() ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
+		(!custom && !strings.HasSuffix(u.Hostname(), ".workers.dev")) {
+		return "", errors.New("节点需要已核对的 HTTPS 地址")
 	}
 	host := u.Hostname()
 	vless := WSNode{label + "-vless", "vless", host, 443, id.String(), host, host, VLESSPath}

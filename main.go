@@ -36,6 +36,7 @@ type App struct {
 	drafts       *draft.Store
 	publishing   *publish.Store
 	subscription subscription.Service
+	domainPlan   *nodeDomainPlan
 	ctx          context.Context
 	ui           context.Context
 	operationMu  sync.Mutex
@@ -121,14 +122,14 @@ func (a *App) ExportNodeLink(id string, rev int64, key, protocol string) (string
 		return "", err
 	}
 	defer done()
-	return a.nodeConfiguration(id, rev, key, protocol)
+	return a.nodeConfiguration(id, rev, key, protocol, nil)
 }
 
 func (a *App) SaveClashConfig(id string, rev int64, key string) (bool, error) {
 	return a.saveNodeConfig(id, rev, key, "mihomo", runtime.SaveDialogOptions{
 		Title: "保存 Clash Meta / Mihomo 配置", DefaultFilename: "workers-node.yaml",
 		Filters: []runtime.FileFilter{{DisplayName: "YAML", Pattern: "*.yaml;*.yml"}},
-	})
+	}, nil)
 }
 
 func (a *App) SaveSingBoxConfig(id string, rev int64, key, protocol string) (bool, error) {
@@ -138,10 +139,10 @@ func (a *App) SaveSingBoxConfig(id string, rev int64, key, protocol string) (boo
 	return a.saveNodeConfig(id, rev, key, "sing-box-"+protocol, runtime.SaveDialogOptions{
 		Title: "保存 sing-box 配置", DefaultFilename: "workers-node-" + protocol + ".json",
 		Filters: []runtime.FileFilter{{DisplayName: "JSON", Pattern: "*.json"}},
-	})
+	}, nil)
 }
 
-func (a *App) saveNodeConfig(id string, rev int64, key, format string, options runtime.SaveDialogOptions) (bool, error) {
+func (a *App) saveNodeConfig(id string, rev int64, key, format string, options runtime.SaveDialogOptions, domain *publish.DomainTarget) (bool, error) {
 	done, err := a.begin()
 	if err != nil {
 		return false, err
@@ -150,7 +151,7 @@ func (a *App) saveNodeConfig(id string, rev int64, key, format string, options r
 	if a.ui == nil {
 		return false, fmt.Errorf("桌面文件选择器尚未就绪")
 	}
-	config, err := a.nodeConfiguration(id, rev, key, format)
+	config, err := a.nodeConfiguration(id, rev, key, format, domain)
 	if err != nil {
 		return false, err
 	}
@@ -173,13 +174,20 @@ func (a *App) saveNodeConfig(id string, rev int64, key, format string, options r
 	return closeErr == nil, closeErr
 }
 
-func (a *App) nodeConfiguration(id string, rev int64, key, format string) (string, error) {
+func (a *App) nodeConfiguration(id string, rev int64, key, format string, domain *publish.DomainTarget) (string, error) {
 	d, err := a.drafts.Get(a.appContext(), id)
 	if err != nil {
 		return "", err
 	}
 	if d.Revision != rev {
 		return "", fmt.Errorf("草稿已经改变，请重新打开")
+	}
+	if domain != nil {
+		_, endpoint, err := a.confirmedDomainEndpoint(id, rev, *domain)
+		if err != nil {
+			return "", err
+		}
+		return nodeprofile.FormatForVerifiedDomain(format, endpoint, key, d.Source, d.Name)
 	}
 	ctx, c, err := a.publishSession()
 	if err != nil {

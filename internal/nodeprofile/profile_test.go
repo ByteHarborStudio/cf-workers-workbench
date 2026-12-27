@@ -43,6 +43,14 @@ func TestFormatOnlyForMatchingNode(t *testing.T) {
 	if _, err := Format("vless", "https://example.com", key, source, "workers-node"); err == nil {
 		t.Fatal("accepted an endpoint outside workers.dev")
 	}
+	custom, err := FormatForVerifiedDomain("vless", "https://test.example.com", key, source, "workers-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := url.Parse(custom)
+	if err != nil || got.Hostname() != "test.example.com" || got.Query().Get("sni") != got.Hostname() || got.Query().Get("host") != got.Hostname() {
+		t.Fatal("custom domain was not used consistently for the endpoint, TLS and WebSocket host")
+	}
 }
 
 func TestSingBoxProfilesUseVerifiedTLSAndLoopback(t *testing.T) {

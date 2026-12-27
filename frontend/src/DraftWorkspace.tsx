@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import PublishPane from './PublishPane';
 import NodeConfigPane from './NodeConfigPane';
+import type {DomainTarget} from './CustomDomainPane';
 import {ActionGate} from './actionGate';
 import {desktopRuntime} from './desktopRuntime';
 
@@ -11,6 +12,8 @@ type Plan={draft_id:string;revision:number;name:string;account:string;source_sha
 type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;SaveDraft(d:Draft):Promise<Draft>;ImportWorker():Promise<string>;ChooseWorkerd():Promise<string>;PreviewDraft(id:string,revision:number,path:string,confirmed:boolean):Promise<Preview>;PlanDraft(id:string,revision:number):Promise<Plan>;
   NewNodeDraft():Promise<{draft:Draft;key:string}>;
   ExportNodeLink(id:string,revision:number,key:string,protocol:string):Promise<string>;
+  ExportDomainNodeLink(id:string,revision:number,key:string,protocol:string,target:DomainTarget):Promise<string>;
+  SaveDomainNodeConfig(id:string,revision:number,key:string,format:string,target:DomainTarget):Promise<boolean>;
   SaveClashConfig(id:string,revision:number,key:string):Promise<boolean>;
   SaveSingBoxConfig(id:string,revision:number,key:string,protocol:string):Promise<boolean>;
 };
@@ -52,25 +55,28 @@ const editor=<>
 </>;
 const messageBox=<p role="status" className="status">{busy?'处理中…':message}</p>;
 const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
-  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,clientConfig:reason=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
+  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
     onCopyKey={()=>run(async()=>{
       if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
       setMessage('已复制节点 UUID。');
     })}
     onCopyLink={protocol=>run(async()=>{
-      const link=await backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol);
+      const link=await (target?backend().ExportDomainNodeLink(draft.id,draft.revision,nodeKey,protocol,target):backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol));
       if(!await desktopRuntime()?.ClipboardSetText(link))throw new Error('无法写入剪贴板');
       setMessage(`已复制 ${protocol==='vless'?'VLESS':'Trojan'} 链接，可导入 v2rayN。`);
     })}
     onAddToSubscription={onAddToSubscription && (protocol=>run(async()=>{
-      onAddToSubscription(await backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol));
+      const link=await (target?backend().ExportDomainNodeLink(draft.id,draft.revision,nodeKey,protocol,target):backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol));
+      onAddToSubscription(link);
       setMessage('节点链接已加入草稿。打开左侧“节点订阅”可预览并发布。');
     }))}
     onSaveClash={()=>run(async()=>{
-      if(await backend().SaveClashConfig(draft.id,draft.revision,nodeKey))setMessage('已保存 Clash Meta / Mihomo YAML。');
+      const saved=await (target?backend().SaveDomainNodeConfig(draft.id,draft.revision,nodeKey,'mihomo',target):backend().SaveClashConfig(draft.id,draft.revision,nodeKey));
+      if(saved)setMessage('已保存 Clash Meta / Mihomo YAML。');
     })}
     onSaveSingBox={protocol=>run(async()=>{
-      if(await backend().SaveSingBoxConfig(draft.id,draft.revision,nodeKey,protocol))setMessage(`已保存 sing-box ${protocol==='vless'?'VLESS':'Trojan'} JSON。`);
+      const saved=await (target?backend().SaveDomainNodeConfig(draft.id,draft.revision,nodeKey,'sing-box-'+protocol,target):backend().SaveSingBoxConfig(draft.id,draft.revision,nodeKey,protocol));
+      if(saved)setMessage(`已保存 sing-box ${protocol==='vless'?'VLESS':'Trojan'} JSON。`);
     })}
   />}:undefined} />;
 const draftToolbar=

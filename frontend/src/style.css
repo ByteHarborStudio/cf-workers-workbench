@@ -222,6 +222,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 .line-check-table th[scope=rowgroup] { overflow-wrap: anywhere; }
 .line-check-table td[data-status=passed] { color: var(--good); }
 .line-check-table td[data-status]:not([data-status=passed]) { color: var(--bad); }
+.domain-setup summary { cursor: pointer; font-weight: 650; color: #315573; }
+.domain-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0 12px; }
 
 @media (max-width: 790px) {
   .shell { grid-template-columns: 145px minmax(0, 1fr); }

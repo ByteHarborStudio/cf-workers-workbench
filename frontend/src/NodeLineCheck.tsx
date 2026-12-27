@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {ActionGate} from './actionGate';
+import type {DomainTarget} from './CustomDomainPane';
 
 type Step = {status: string; duration_ms: number; http_status?: number};
 type Path = {tcp?: Step; tls?: Step; websocket?: Step};
@@ -36,10 +37,13 @@ function PathSteps({path}: {path: Path}) {
   )}</>;
 }
 
-type Props = {draftId: string; revision: number; gate: ActionGate; busy: boolean};
-type Backend = {DiagnoseNodeLines(draftId: string, revision: number): Promise<Report>};
+type Props = {draftId: string; revision: number; gate: ActionGate; busy: boolean; target?: DomainTarget};
+type Backend = {
+  DiagnoseNodeLines(draftId: string, revision: number): Promise<Report>;
+  DiagnoseDomainLines(draftId: string, revision: number, target: DomainTarget): Promise<Report>;
+};
 
-export default function NodeLineCheck({draftId, revision, gate, busy}: Props) {
+export default function NodeLineCheck({draftId, revision, gate, busy, target}: Props) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
@@ -53,7 +57,7 @@ export default function NodeLineCheck({draftId, revision, gate, busy}: Props) {
     try {
       const api = (window as Window & {go?: {main?: {App?: Backend}}}).go?.main?.App;
       if (!api) throw new Error('桌面后端尚未就绪');
-      setReport(await api.DiagnoseNodeLines(draftId, revision));
+      setReport(await (target ? api.DiagnoseDomainLines(draftId, revision, target) : api.DiagnoseNodeLines(draftId, revision)));
     } catch (reason) {
       setError(typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : '线路检测失败');
     } finally {
