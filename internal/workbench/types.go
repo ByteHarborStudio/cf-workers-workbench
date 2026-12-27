@@ -7,6 +7,7 @@ type Account struct {
 type Session struct {
 	Accounts []Account `json:"accounts"`
 	Account  *Account  `json:"account"`
+	Revision uint64    `json:"revision"`
 }
 type Worker struct {
 	Name     string `json:"name"`

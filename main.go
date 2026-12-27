@@ -62,10 +62,7 @@ func (a *App) SaveDraft(d draft.Draft) (draft.Draft, error) {
 	return a.drafts.Save(a.appContext(), d.ID, d.Revision, d.Name, d.Source, d.CompatibilityDate)
 }
 func (a *App) ImportWorker() (string, error) {
-	if a.ui == nil {
-		return "", fmt.Errorf("桌面文件选择器尚未就绪")
-	}
-	p, e := runtime.OpenFileDialog(a.ui, runtime.OpenDialogOptions{Title: "导入 JavaScript Worker 单模块", Filters: []runtime.FileFilter{{DisplayName: "JavaScript", Pattern: "*.js;*.mjs"}}})
+	p, e := a.pickFile(runtime.OpenDialogOptions{Title: "导入 JavaScript Worker 单模块", Filters: []runtime.FileFilter{{DisplayName: "JavaScript", Pattern: "*.js;*.mjs"}}})
 	if e != nil || p == "" {
 		return "", e
 	}
@@ -159,29 +156,49 @@ func (a *App) PublishState(id string) (publish.State, error) {
 	}
 	return c.Store.Load(ctx, c.Account, id)
 }
+
+type WorkersDevCheck struct {
+	publish.State
+	Reachability *workbench.ConnectionCheck `json:"reachability,omitempty"`
+}
+
 func (a *App) CheckWorkersDev(id string) (publish.State, error) {
+	view, err := a.workersDev(id, false)
+	return view.State, err
+}
+
+func (a *App) ProbeWorkersDev(id string) (WorkersDevCheck, error) {
+	return a.workersDev(id, true)
+}
+
+func (a *App) workersDev(id string, probe bool) (WorkersDevCheck, error) {
 	done, err := a.begin()
 	if err != nil {
-		return publish.State{}, err
+		return WorkersDevCheck{}, err
 	}
 	defer done()
 	ctx, c, err := a.publishSession()
 	if err != nil {
-		return publish.State{}, err
+		return WorkersDevCheck{}, err
 	}
 	state, err := c.Store.Load(ctx, c.Account, id)
 	if err != nil {
-		return publish.State{}, err
+		return WorkersDevCheck{}, err
 	}
 	if state.Worker == "" || state.Task == nil || state.Task.Status != "verified" {
-		return publish.State{}, fmt.Errorf("请先核对隔离 Worker 的活动部署")
+		return WorkersDevCheck{}, fmt.Errorf("请先核对隔离 Worker 的活动部署")
 	}
 	endpoint, err := c.API.Endpoint(ctx, state.Worker)
 	if err != nil {
-		return publish.State{}, err
+		return WorkersDevCheck{}, err
 	}
 	state.Endpoint = &endpoint
-	return state, nil
+	result := WorkersDevCheck{State: state}
+	if probe && endpoint.Enabled && endpoint.URL != "" {
+		check := workbench.CheckPublicHTTPS(ctx, endpoint.URL)
+		result.Reachability = &check
+	}
+	return result, nil
 }
 func (a *App) EnableWorkersDev(id, worker, deployment, version string, confirmed bool) (publish.State, error) {
 	done, err := a.begin()
@@ -241,10 +258,23 @@ func (a *App) ReconcilePublish(id string) (publish.State, error) {
 }
 
 func (a *App) ChooseWorkerd() (string, error) {
+	path, err := a.pickFile(runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd", Filters: []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return localcheck.Resolve(path)
+}
+
+func (a *App) pickFile(options runtime.OpenDialogOptions) (string, error) {
+	done, err := a.begin()
+	if err != nil {
+		return "", err
+	}
+	defer done()
 	if a.ui == nil {
 		return "", fmt.Errorf("桌面文件选择器尚未就绪")
 	}
-	return runtime.OpenFileDialog(a.ui, runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd", Filters: []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}})
+	return runtime.OpenFileDialog(a.ui, options)
 }
 func (a *App) LocalCheck(path string) (localcheck.Result, error) {
 	done, err := a.begin()
@@ -344,9 +374,12 @@ func run() error {
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
-		OnStartup:   func(ui context.Context) { app.ui = ui },
-		OnShutdown:  func(context.Context) { app.service.Disconnect(); cancel() },
-		Bind:        []interface{}{app},
+		OnStartup: func(ui context.Context) {
+			app.ui = ui
+			app.service.SetExpirationHandler(func(revision uint64) { runtime.EventsEmit(ui, "workbench:auth-expired", revision) })
+		},
+		OnShutdown: func(context.Context) { app.service.Disconnect(); cancel() },
+		Bind:       []interface{}{app},
 	})
 }
 

@@ -176,8 +176,12 @@ const preview :Workerd.Config = (
 	if err = cmd.Start(); err != nil {
 		return 0, nil, errors.New("无法启动 workerd，请检查文件是否兼容本机系统")
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(done)
+	}()
 	defer func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
@@ -187,6 +191,12 @@ const preview :Workerd.Config = (
 		case <-time.After(time.Second):
 		}
 	}()
+	exitDiagnostic := func() error {
+		if match := unsupportedDate.FindStringSubmatch(stderr.prefix.String()); len(match) == 2 {
+			return fmt.Errorf("当前 workerd 最高支持兼容日期 %s。请更新运行器或调整草稿的兼容日期", match[1])
+		}
+		return fmt.Errorf("workerd 提前退出，请检查兼容日期和源码语法：%v", exitErr)
+	}
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -201,6 +211,13 @@ const preview :Workerd.Config = (
 			}
 			resp, e := client.Do(req)
 			if e != nil {
+				// workerd can briefly open the port before rejecting its configuration.
+				select {
+				case <-done:
+					return 0, nil, exitDiagnostic()
+				case <-runCtx.Done():
+				case <-time.After(500 * time.Millisecond):
+				}
 				return 0, nil, errors.New("Worker 未在时限内返回 HTTP 响应")
 			}
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 65537))
@@ -213,13 +230,8 @@ const preview :Workerd.Config = (
 		select {
 		case <-runCtx.Done():
 			return 0, nil, errors.New("本地 Worker 检查超时或取消")
-		case e = <-done:
-			// Put the completion signal back for the deferred cleanup.
-			done <- e
-			if match := unsupportedDate.FindStringSubmatch(stderr.prefix.String()); len(match) == 2 {
-				return 0, nil, fmt.Errorf("当前 workerd 最高支持兼容日期 %s；请更新运行器或调整草稿的兼容日期", match[1])
-			}
-			return 0, nil, fmt.Errorf("workerd 提前退出，请检查兼容日期和源码语法：%v", e)
+		case <-done:
+			return 0, nil, exitDiagnostic()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

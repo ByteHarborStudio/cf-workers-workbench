@@ -41,3 +41,18 @@ func TestConnectionErrorCategories(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicHTTPSProbeDoesNotFollowRedirectOrSendCredentials(t *testing.T) {
+	const endpoint = "https://workbench-test-0123456789abcdef01234567.fixture-account.workers.dev/"
+	client := NewClient().http
+	client.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.String() != endpoint || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+			t.Fatal("unexpected public probe request")
+		}
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{"https://redirect.invalid/"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	result := checkHTTPS(context.Background(), client, endpoint, "*/*")
+	if !result.Reachable || result.HTTPStatus != http.StatusFound || result.Stage != "http_response" {
+		t.Fatalf("unexpected response evidence %+v", result)
+	}
+}

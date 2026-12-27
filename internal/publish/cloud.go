@@ -27,13 +27,14 @@ var subdomainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`
 type Cloud struct {
 	account, token string
 	http           *http.Client
+	onAuthError    func(error)
 }
 
-func NewCloud(account, token string) (*Cloud, error) {
+func NewCloud(account, token string, onAuthError func(error)) (*Cloud, error) {
 	if !accountRE.MatchString(account) || !tokenRE.MatchString(token) {
 		return nil, errors.New("invalid authorized account or token")
 	}
-	return &Cloud{account: account, token: token, http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Cloud{account: account, token: token, onAuthError: onAuthError, http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 type envelope struct {
@@ -80,6 +81,9 @@ func (c *Cloud) request(ctx context.Context, method, path, contentType string, b
 		var response envelope
 		if json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&response) == nil && len(response.Errors) > 0 {
 			failure.code = response.Errors[0].Code
+		}
+		if r.StatusCode == http.StatusUnauthorized && c.onAuthError != nil {
+			c.onAuthError(cfshape.ErrUnauthorized)
 		}
 		return out, failure
 	}
@@ -152,8 +156,14 @@ func (c *Cloud) Verify(ctx context.Context) error {
 		return e
 	}
 	var v struct{ Status string }
-	if json.Unmarshal(b.Result, &v) != nil || v.Status != "active" {
-		return errors.New("API Token 未处于活动状态")
+	if json.Unmarshal(b.Result, &v) != nil || v.Status == "" {
+		return errors.New("无法核对 API Token 状态")
+	}
+	if v.Status != "active" {
+		if c.onAuthError != nil {
+			c.onAuthError(cfshape.ErrTokenInactive)
+		}
+		return cfshape.ErrTokenInactive
 	}
 	return nil
 }

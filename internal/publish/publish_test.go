@@ -48,7 +48,7 @@ func (f *fake) id() string {
 	return fmt.Sprintf("11111111-2222-4333-8444-%012d", f.counter)
 }
 func (f *fake) client() *Cloud {
-	c, e := NewCloud(account, strings.Repeat("x", 32))
+	c, e := NewCloud(account, strings.Repeat("x", 32), nil)
 	if e != nil {
 		f.t.Fatal(e)
 	}

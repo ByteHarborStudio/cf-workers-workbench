@@ -52,6 +52,9 @@ func (c *Client) get(ctx context.Context, token, route string) (envelope, error)
 		return out, errors.New("Cloudflare 连接失败或会话已取消")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return out, cfshape.ErrUnauthorized
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return out, fmt.Errorf("Cloudflare 请求失败（HTTP %d）", resp.StatusCode)
 	}
@@ -81,14 +84,20 @@ func text(s string, n int) string {
 
 func (c *Client) verify(ctx context.Context, token string) error {
 	b, e := c.get(ctx, token, "/user/tokens/verify")
+	if errors.Is(e, cfshape.ErrUnauthorized) {
+		return cfshape.ErrTokenInactive
+	}
 	if e != nil {
 		return e
 	}
 	v, e := decode[struct {
 		Status string `json:"status"`
 	}](b.Result)
-	if e != nil || v.Status != "active" {
-		return errors.New("API Token 未处于有效状态")
+	if e != nil || v.Status == "" {
+		return errors.New("无法核对 API Token 状态")
+	}
+	if v.Status != "active" {
+		return cfshape.ErrTokenInactive
 	}
 	return nil
 }

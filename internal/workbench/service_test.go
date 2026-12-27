@@ -2,11 +2,14 @@ package workbench
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
 )
 
 type testTransport func(*http.Request) (*http.Response, error)
@@ -107,6 +110,93 @@ func TestRejectRedirectAndUnsafeNames(t *testing.T) {
 		if workerPattern.MatchString(name) {
 			t.Fatal("unsafe resource name accepted")
 		}
+	}
+}
+
+func TestUnauthorizedOnlyDisconnectsAfterTokenVerification(t *testing.T) {
+	account := strings.Repeat("a", 32)
+	token := strings.Repeat("x", 32)
+	for _, test := range []struct {
+		name           string
+		verification   int
+		wantExpiration bool
+	}{
+		{"revoked token", http.StatusUnauthorized, true},
+		{"endpoint rejects active token", http.StatusOK, false},
+		{"verification unavailable", http.StatusServiceUnavailable, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			verifications := 0
+			client := NewClient()
+			client.http.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, `{"success":true,"result":{"status":"active"}}`
+				switch req.URL.Path {
+				case "/client/v4/user/tokens/verify":
+					verifications++
+					if verifications > 1 {
+						status = test.verification
+					}
+				case "/client/v4/accounts":
+					body = fmt.Sprintf(`{"success":true,"result":[{"id":"%s"}]}`, account)
+				case "/client/v4/accounts/" + account + "/workers/scripts":
+					status = http.StatusUnauthorized
+				default:
+					t.Fatal("unexpected route", req.URL.Path)
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			service := NewService(context.Background(), client, nil)
+			var expired uint64
+			service.SetExpirationHandler(func(revision uint64) { expired = revision })
+			initial, err := service.Connect(token)
+			if err != nil || initial.Account == nil {
+				t.Fatalf("connect failed: %v", err)
+			}
+			_, err = service.ListWorkers()
+			wantError := cfshape.ErrUnauthorized
+			if test.wantExpiration {
+				wantError = cfshape.ErrTokenInactive
+			}
+			if !errors.Is(err, wantError) || verifications != 2 {
+				t.Fatalf("error = %v, verifications = %d", err, verifications)
+			}
+			_, scopeErr := service.capture()
+			if test.wantExpiration {
+				if expired <= initial.Revision || scopeErr == nil {
+					t.Fatal("confirmed expiration left the old session active")
+				}
+			} else if expired != 0 || scopeErr != nil {
+				t.Fatal("unconfirmed expiration disconnected a valid session")
+			}
+		})
+	}
+}
+
+func TestPreviousScopeCannotExpireNewSession(t *testing.T) {
+	account := strings.Repeat("a", 32)
+	client := NewClient()
+	client.http.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+		body := `{"success":true,"result":{"status":"active"}}`
+		if req.URL.Path == "/client/v4/accounts" {
+			body = fmt.Sprintf(`{"success":true,"result":[{"id":"%s"}]}`, account)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	service := NewService(context.Background(), client, nil)
+	service.SetExpirationHandler(func(uint64) { t.Error("stale scope emitted an expiration event") })
+	if _, err := service.Connect(strings.Repeat("x", 32)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := service.capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Connect(strings.Repeat("y", 32)); err != nil {
+		t.Fatal(err)
+	}
+	service.handleAuthError(old, cfshape.ErrTokenInactive)
+	if _, err = service.capture(); err != nil {
+		t.Fatalf("new session disconnected: %v", err)
 	}
 }
 func TestOfficialSinglePageAndDeploymentArray(t *testing.T) {

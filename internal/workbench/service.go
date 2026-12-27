@@ -3,21 +3,24 @@ package workbench
 import (
 	"context"
 	"errors"
-	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 	"sync"
+
+	"github.com/webhuage-debug/cf-workers-workbench/internal/cfshape"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 )
 
 type Service struct {
-	mu       sync.Mutex
-	client   *Client
-	journal  Journal
-	root     context.Context
-	ctx      context.Context
-	cancel   context.CancelFunc
-	epoch    uint64
-	token    string
-	accounts []Account
-	selected *Account
+	mu        sync.Mutex
+	client    *Client
+	journal   Journal
+	root      context.Context
+	ctx       context.Context
+	cancel    context.CancelFunc
+	epoch     uint64
+	token     string
+	accounts  []Account
+	selected  *Account
+	onExpired func(uint64)
 }
 
 func NewService(root context.Context, client *Client, journal Journal) *Service {
@@ -46,7 +49,36 @@ func (s *Service) snapshotLocked() Session {
 		v := *s.selected
 		selected = &v
 	}
-	return Session{Accounts: a, Account: selected}
+	return Session{Accounts: a, Account: selected, Revision: s.epoch}
+}
+
+func (s *Service) SetExpirationHandler(handler func(uint64)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onExpired = handler
+}
+
+func (s *Service) handleAuthError(q scope, err error) error {
+	if errors.Is(err, cfshape.ErrUnauthorized) {
+		if !errors.Is(s.client.verify(q.ctx, q.token), cfshape.ErrTokenInactive) {
+			return err
+		}
+	} else if !errors.Is(err, cfshape.ErrTokenInactive) {
+		return err
+	}
+
+	s.mu.Lock()
+	if s.stillLocked(q) != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.resetLocked()
+	revision, notify := s.epoch, s.onExpired
+	s.mu.Unlock()
+	if notify != nil {
+		notify(revision)
+	}
+	return cfshape.ErrTokenInactive
 }
 func (s *Service) Connect(token string) (Session, error) {
 	s.mu.Lock()
@@ -120,7 +152,7 @@ func (s *Service) PublishSession() (context.Context, string, *publish.Cloud, err
 	if e != nil {
 		return nil, "", nil, e
 	}
-	c, e := publish.NewCloud(q.account, q.token)
+	c, e := publish.NewCloud(q.account, q.token, func(err error) { s.handleAuthError(q, err) })
 	if e != nil {
 		return nil, "", nil, e
 	}
@@ -140,7 +172,7 @@ func (s *Service) ListWorkers() (WorkerList, error) {
 	}
 	r, e := s.client.workers(q.ctx, q.token, q.account)
 	if e != nil {
-		return WorkerList{}, e
+		return WorkerList{}, s.handleAuthError(q, e)
 	}
 	if e = s.still(q); e != nil {
 		return WorkerList{}, e
@@ -154,7 +186,7 @@ func (s *Service) ListVersions(name string) ([]Version, error) {
 	}
 	r, e := s.client.versions(q.ctx, q.token, q.account, name)
 	if e != nil {
-		return nil, e
+		return nil, s.handleAuthError(q, e)
 	}
 	if e = s.still(q); e != nil {
 		return nil, e
@@ -168,7 +200,7 @@ func (s *Service) ListKV() (KVList, error) {
 	}
 	r, e := s.client.kv(q.ctx, q.token, q.account)
 	if e != nil {
-		return KVList{}, e
+		return KVList{}, s.handleAuthError(q, e)
 	}
 	if e = s.still(q); e != nil {
 		return KVList{}, e
@@ -184,14 +216,14 @@ func (s *Service) Preflight(name string) (Preflight, error) {
 		return Preflight{}, e
 	}
 	if e = s.client.verify(q.ctx, q.token); e != nil {
-		return Preflight{}, e
+		return Preflight{}, s.handleAuthError(q, e)
 	}
 	if e = s.still(q); e != nil {
 		return Preflight{}, e
 	}
 	list, e := s.client.workers(q.ctx, q.token, q.account)
 	if e != nil {
-		return Preflight{}, e
+		return Preflight{}, s.handleAuthError(q, e)
 	}
 	if e = s.still(q); e != nil {
 		return Preflight{}, e
@@ -206,14 +238,14 @@ func (s *Service) Preflight(name string) (Preflight, error) {
 	if p.Exists {
 		p.Deployment, e = s.client.deployment(q.ctx, q.token, q.account, name)
 		if e != nil {
-			return Preflight{}, e
+			return Preflight{}, s.handleAuthError(q, e)
 		}
 		if e = s.still(q); e != nil {
 			return Preflight{}, e
 		}
 		p.Versions, e = s.client.versions(q.ctx, q.token, q.account, name)
 		if e != nil {
-			return Preflight{}, e
+			return Preflight{}, s.handleAuthError(q, e)
 		}
 	}
 	s.mu.Lock()

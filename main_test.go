@@ -53,6 +53,12 @@ func TestBindingOperationGate(t *testing.T) {
 	blocked(e)
 	_, e = a.CloudConnection()
 	blocked(e)
+	_, e = a.ImportWorker()
+	blocked(e)
+	_, e = a.ChooseWorkerd()
+	blocked(e)
+	_, e = a.ProbeWorkersDev(d.ID)
+	blocked(e)
 	release()
 	loaded, e := a.GetDraft(d.ID)
 	if e != nil || loaded != d {

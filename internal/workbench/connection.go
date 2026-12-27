@@ -24,16 +24,25 @@ func CheckConnection(ctx context.Context) ConnectionCheck {
 }
 
 func checkConnection(ctx context.Context, client *http.Client) (result ConnectionCheck) {
+	return checkHTTPS(ctx, client, apiOrigin+"/user/tokens/verify", "application/json")
+}
+
+// CheckPublicHTTPS sends one anonymous request to an address validated by the caller.
+func CheckPublicHTTPS(ctx context.Context, endpoint string) ConnectionCheck {
+	return checkHTTPS(ctx, NewClient().http, endpoint, "*/*")
+}
+
+func checkHTTPS(ctx context.Context, client *http.Client, endpoint, accept string) (result ConnectionCheck) {
 	started := time.Now()
 	defer func() { result.DurationMS = time.Since(started).Milliseconds() }()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiOrigin+"/user/tokens/verify", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		result.Stage = "request"
 		return
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	resp, err := client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
