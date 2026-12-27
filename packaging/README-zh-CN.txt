@@ -15,5 +15,10 @@ CF Workers Workbench R05.2 · Windows x64 预览版
 安装并指定官方 workerd 后可运行草稿预览。若草稿日期超出该运行器支持的范围，应用会显示
 当前运行器支持的最新日期。软件运行无需 Go 或 Node，包内未捆绑 workerd。
 
-隔离发布目前是实验功能。创建、更新和回滚的测试覆盖模拟 API，真实账号和公网端点仍待验收。
+节点功能位于“本地项目”。点“新建 Workers 节点”后，复制并私下保存生成的 UUID。
+在“隔离云端发布”生成首次创建计划，核对目标账户和 Worker 后确认执行。
+Cloudflare 核对部署后，检查并启用该 Worker 的 workers.dev 地址。
+然后可分别复制 VLESS、Trojan 链接到 v2rayN，或保存一份 Clash Meta / Mihomo YAML。
+两种协议通过 WebSocket/TLS 承载 TCP。配置中含有可连接节点的凭据，请勿公开。
+客户端实际传输成功才证明节点连通。普通 HTTPS 检查用于排查接入问题。
 SHA256SUMS.txt 内有本包 EXE 的 SHA-256。当前 EXE 为未签名预览版。

@@ -1,5 +1,11 @@
 # CF Workers Workbench R05.2 — Windows packaging preview
 
+## Workers node and desktop targets
+
+- In Local Projects, create a Workers node draft, keep its generated UUID private, and publish it using the isolated release workflow. Once the verified Worker has an enabled `workers.dev` address, export VLESS or Trojan links for v2rayN, or a Clash Meta / Mihomo YAML profile. Both transports carry TCP over WebSocket with TLS. Verifying the ordinary HTTPS URL is a separate check from carrying client traffic.
+- The manually dispatched desktop workflow packages Windows x64, macOS Intel and Apple Silicon, and Linux x64 and ARM64 on native runners. Use the corresponding workflow artifact. Linux previews depend on GTK 3 and WebKitGTK 4.1. macOS and Windows previews require platform signing before standard signed distribution.
+- Locally, use `npm ci` and `npm run build` in `frontend`, then run `wails build -s -skipbindings` on the target machine with Wails v2.10.2. Add `-tags webkit2_41` to the Linux build when using WebKitGTK 4.1. Windows packaging also has the script below.
+
 ## R05.2 packaging
 
 - Run `Package-Preview.ps1 -OutputDirectory <directory>` on Windows x64 to build, test and create the portable release ZIP. `-Offline` uses existing dependencies, and `-WorkerdPath <absolute path>` enables real local runtime tests.

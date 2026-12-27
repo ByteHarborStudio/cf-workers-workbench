@@ -1,0 +1,85 @@
+name: Build desktop previews
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: windows/amd64
+            artifact: windows-x64
+          - runner: macos-15
+            target: darwin/arm64
+            artifact: macos-arm64
+          - runner: macos-15-intel
+            target: darwin/amd64
+            artifact: macos-x64
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            artifact: linux-x64
+          - runner: ubuntu-24.04-arm
+            target: linux/arm64
+            artifact: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      BUILD_TARGET: ${{ matrix.target }}
+      PACKAGE_NAME: CFWorkersWorkbench-R05.2-preview-${{ matrix.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Test and build frontend
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test tests/actionGate.test.mjs
+          npm run build
+      - name: Build and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          go mod download
+          if ($LASTEXITCODE -ne 0) { throw 'Go dependencies are unavailable' }
+          ./Package-Preview.ps1 -OutputDirectory artifacts -Offline
+          Rename-Item -LiteralPath artifacts/CFWorkersWorkbench-R05.2-preview-win-x64.zip -NewName "$env:PACKAGE_NAME.zip"
+      - name: Build and package macOS and Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=()
+          if [[ "$RUNNER_OS" == 'Linux' ]]; then
+            tags=(-tags webkit2_41)
+          fi
+          export CGO_ENABLED=1
+          go test -mod=readonly "${tags[@]}" ./...
+          go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$BUILD_TARGET" "${tags[@]}"
+          mkdir -p artifacts
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
+            ditto -c -k --keepParent build/bin/CFWorkersWorkbench.app "artifacts/$PACKAGE_NAME.zip"
+          else
+            tar -C build/bin -czf "artifacts/$PACKAGE_NAME.tar.gz" CFWorkersWorkbench
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: artifacts/
+          if-no-files-found: error

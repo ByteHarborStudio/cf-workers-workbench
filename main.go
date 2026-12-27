@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/draft"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
@@ -60,6 +62,95 @@ func (a *App) SaveDraft(d draft.Draft) (draft.Draft, error) {
 	}
 	defer done()
 	return a.drafts.Save(a.appContext(), d.ID, d.Revision, d.Name, d.Source, d.CompatibilityDate)
+}
+
+type NodeDraft struct {
+	Draft draft.Draft `json:"draft"`
+	Key   string      `json:"key"`
+}
+
+func (a *App) NewNodeDraft() (NodeDraft, error) {
+	done, err := a.begin()
+	if err != nil {
+		return NodeDraft{}, err
+	}
+	defer done()
+	key, source, err := nodeprofile.New()
+	if err != nil {
+		return NodeDraft{}, err
+	}
+	saved, err := a.drafts.Save(a.appContext(), "", 0, "workers-node", source, localcheck.SmokeCompatibilityDate)
+	if err != nil {
+		return NodeDraft{}, err
+	}
+	return NodeDraft{Draft: saved, Key: key}, nil
+}
+
+func (a *App) ExportNodeLink(id string, rev int64, key, protocol string) (string, error) {
+	if protocol != "vless" && protocol != "trojan" {
+		return "", fmt.Errorf("不支持的节点链接类型")
+	}
+	done, err := a.begin()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	return a.nodeConfiguration(id, rev, key, protocol)
+}
+
+func (a *App) SaveClashConfig(id string, rev int64, key string) (bool, error) {
+	done, err := a.begin()
+	if err != nil {
+		return false, err
+	}
+	defer done()
+	if a.ui == nil {
+		return false, fmt.Errorf("桌面文件选择器尚未就绪")
+	}
+	config, err := a.nodeConfiguration(id, rev, key, "mihomo")
+	if err != nil {
+		return false, err
+	}
+	filename, err := runtime.SaveFileDialog(a.ui, runtime.SaveDialogOptions{
+		Title: "保存 Clash Meta / Mihomo 配置", DefaultFilename: "workers-node.yaml",
+		Filters: []runtime.FileFilter{{DisplayName: "YAML", Pattern: "*.yaml;*.yml"}},
+	})
+	if err != nil || filename == "" {
+		return false, err
+	}
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		return false, fmt.Errorf("所选文件已存在，请使用新文件名保存")
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = f.WriteString(config)
+	closeErr := f.Close()
+	if err != nil {
+		return false, err
+	}
+	return closeErr == nil, closeErr
+}
+
+func (a *App) nodeConfiguration(id string, rev int64, key, format string) (string, error) {
+	d, err := a.drafts.Get(a.appContext(), id)
+	if err != nil {
+		return "", err
+	}
+	if d.Revision != rev {
+		return "", fmt.Errorf("草稿已经改变，请重新打开")
+	}
+	ctx, c, err := a.publishSession()
+	if err != nil {
+		return "", err
+	}
+	artifact := publish.Artifact{ID: d.ID, Revision: d.Revision, Source: d.Source, Date: d.CompatibilityDate, Hash: d.SHA256}
+	endpoint, err := c.PublishedEndpoint(ctx, artifact)
+	if err != nil {
+		return "", err
+	}
+	return nodeprofile.Format(format, endpoint.URL, key, d.Source, d.Name)
 }
 func (a *App) ImportWorker() (string, error) {
 	p, e := a.pickFile(runtime.OpenDialogOptions{Title: "导入 JavaScript Worker 单模块", Filters: []runtime.FileFilter{{DisplayName: "JavaScript", Pattern: "*.js;*.mjs"}}})
@@ -258,7 +349,11 @@ func (a *App) ReconcilePublish(id string) (publish.State, error) {
 }
 
 func (a *App) ChooseWorkerd() (string, error) {
-	path, err := a.pickFile(runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd", Filters: []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}})
+	options := runtime.OpenDialogOptions{Title: "选择已安装的官方 workerd"}
+	if goruntime.GOOS == "windows" {
+		options.Filters = []runtime.FileFilter{{DisplayName: "workerd 程序", Pattern: "workerd.exe;workerd"}}
+	}
+	path, err := a.pickFile(options)
 	if err != nil || path == "" {
 		return "", err
 	}

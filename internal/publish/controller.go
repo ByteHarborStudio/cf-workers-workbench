@@ -51,6 +51,32 @@ func (c Controller) baseline(ctx context.Context, s State) error {
 	return nil
 }
 
+// PublishedEndpoint proves that an enabled endpoint serves the saved artifact.
+func (c Controller) PublishedEndpoint(ctx context.Context, artifact Artifact) (Endpoint, error) {
+	if err := artifact.validate(); err != nil {
+		return Endpoint{}, err
+	}
+	s, err := c.Store.Load(ctx, c.Account, artifact.ID)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	version, ok := s.known(s.ActiveVersion)
+	if s.Task == nil || s.Task.Status != "verified" || !ok || version.Hash != artifact.Hash {
+		return Endpoint{}, errors.New("请先发布并核对当前节点草稿")
+	}
+	if err := c.baseline(ctx, s); err != nil {
+		return Endpoint{}, err
+	}
+	endpoint, err := c.API.Endpoint(ctx, s.Worker)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	if !endpoint.Enabled || endpoint.URL == "" {
+		return Endpoint{}, errors.New("请先启用并核对隔离 Worker 的 workers.dev 地址")
+	}
+	return endpoint, nil
+}
+
 func (c Controller) EnableWorkersDev(ctx context.Context, id, worker, deployment, version string, confirmed bool) (State, error) {
 	var endpoint Endpoint
 	state, err := c.with(ctx, id, func(s *State) error {
