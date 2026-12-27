@@ -2,8 +2,10 @@ package subscription
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,8 @@ import (
 
 const vless = "vless://47da6a4e-cc09-495d-9292-3ad1adad2a24@first.example:443?type=ws#%E7%BA%BF%E8%B7%AF1"
 const trojan = "trojan://test-password@second.example:443?security=tls#Second"
+const websocketVLESS = "vless://47da6a4e-cc09-495d-9292-3ad1adad2a24@first.example:443?type=ws&security=tls&encryption=none&sni=tls.example&host=edge.example&path=%2Fvless#Shared"
+const websocketTrojan = "trojan://test-password@second.example:8443?type=ws&security=tls&path=%2Ftrojan#Shared"
 
 func TestSubscriptionUpdatesAtSameAddressAndRestoresPreviousVersion(t *testing.T) {
 	var service Service
@@ -115,6 +119,133 @@ func TestSubscriptionDoesNotEchoInvalidCredentials(t *testing.T) {
 			t.Fatal("invalid input accepted or leaked")
 		}
 	}
+}
+
+func TestAllFormatsFollowPublicationAndRollback(t *testing.T) {
+	var service Service
+	t.Cleanup(service.Close)
+	publish := func(input string) State {
+		t.Helper()
+		preview, err := service.Inspect(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := service.Publish(input, preview.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	first := publish(websocketVLESS + "\n" + websocketTrojan)
+	if first.MihomoURL != first.URL+"/mihomo.yaml" || first.SingBoxURL != first.URL+"/sing-box.json" {
+		t.Fatal("expected distinct addresses for the translated profiles")
+	}
+	yaml, profile := checkClientProfiles(t, first)
+	second := publish(websocketVLESS)
+	if second.MihomoURL != first.MihomoURL || second.SingBoxURL != first.SingBoxURL {
+		t.Fatal("profile addresses changed during update")
+	}
+	if updated := fetchProfile(t, first.SingBoxURL, "application/json"); strings.Contains(updated, "second.example") {
+		t.Fatal("sing-box still serves a removed node")
+	}
+	if updated := fetchProfile(t, first.MihomoURL, "application/yaml"); strings.Contains(updated, "second.example") {
+		t.Fatal("Mihomo still serves a removed node")
+	}
+	if _, err := service.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if fetchProfile(t, first.SingBoxURL, "application/json") != profile ||
+		fetchProfile(t, first.MihomoURL, "application/yaml") != yaml {
+		t.Fatal("rollback did not restore the two profiles")
+	}
+
+	mixed := websocketVLESS + "\n\n" + trojan
+	preview, err := service.Inspect(mixed)
+	if err != nil || !reflect.DeepEqual(preview.UnsupportedLines, []int{3}) {
+		t.Fatalf("did not identify the unsupported line: %+v, %v", preview, err)
+	}
+	partial := publish(mixed)
+	if partial.MihomoURL != "" || partial.SingBoxURL != "" {
+		t.Fatal("partial translations were offered")
+	}
+	assertPayload(t, partial.URL, websocketVLESS+"\n"+trojan+"\n")
+	for _, address := range []string{first.MihomoURL, first.SingBoxURL} {
+		client := http.Client{Timeout: 3 * time.Second}
+		response, err := client.Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != 404 {
+			t.Fatal("an unsupported version should not serve an incomplete translation")
+		}
+	}
+	restored, err := service.Rollback()
+	if err != nil || restored.MihomoURL != first.MihomoURL || restored.SingBoxURL != first.SingBoxURL {
+		t.Fatal("rollback did not re-enable the original client addresses")
+	}
+}
+
+func checkClientProfiles(t *testing.T, state State) (string, string) {
+	t.Helper()
+	yaml := fetchProfile(t, state.MihomoURL, "application/yaml")
+	for _, field := range []string{`servername: "tls.example"`, `Host: "edge.example"`, `path: "/vless"`, `port: 8443`, `name: "Shared (2)"`} {
+		if !strings.Contains(yaml, field) {
+			t.Fatalf("Mihomo profile is missing %s", field)
+		}
+	}
+	raw := fetchProfile(t, state.SingBoxURL, "application/json")
+	var profile struct {
+		Outbounds []struct {
+			Type, Tag, Server string
+			Port              int `json:"server_port"`
+			Outbounds         []string
+			TLS               struct {
+				Enabled    bool
+				Insecure   bool
+				ServerName string `json:"server_name"`
+			}
+			Transport struct {
+				Path    string
+				Headers map[string]string
+			}
+		}
+		Route map[string]string
+	}
+	if err := json.Unmarshal([]byte(raw), &profile); err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Outbounds) != 3 {
+		t.Fatal("expected two nodes and a selector")
+	}
+	first, second, selector := profile.Outbounds[0], profile.Outbounds[1], profile.Outbounds[2]
+	if first.Type != "vless" || second.Type != "trojan" || second.Port != 8443 ||
+		!first.TLS.Enabled || first.TLS.Insecure || first.TLS.ServerName != "tls.example" ||
+		first.Transport.Headers["Host"] != "edge.example" || first.Transport.Path != "/vless" ||
+		selector.Type != "selector" || selector.Tag != profile.Route["final"] ||
+		!reflect.DeepEqual(selector.Outbounds, []string{first.Tag, second.Tag}) {
+		t.Fatal("sing-box profile lost node settings or selector membership")
+	}
+	return yaml, raw
+}
+
+func fetchProfile(t *testing.T, address, mediaType string) string {
+	t.Helper()
+	client := http.Client{Timeout: 3 * time.Second}
+	response, err := client.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 || !strings.HasPrefix(response.Header.Get("Content-Type"), mediaType) ||
+		response.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected profile response: %s", response.Status)
+	}
+	payload, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payload)
 }
 
 func assertPayload(t *testing.T, address, want string) {

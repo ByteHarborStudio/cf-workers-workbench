@@ -10,8 +10,16 @@ type Preview = {
   changed: boolean;
   added: Node[];
   removed: Node[];
+  unsupported_lines: number[];
 };
-type State = {url: string; count: number; version: number; previous_version: number};
+type State = {
+  url: string;
+  mihomo_url: string;
+  sing_box_url: string;
+  count: number;
+  version: number;
+  previous_version: number;
+};
 type API = {
   InspectSubscription(input: string): Promise<Preview>;
   PublishSubscription(input: string, digest: string): Promise<State>;
@@ -44,6 +52,12 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
   const [state, setState] = useState<State | null>(null);
   const [message, setMessage] = useState('');
   const preview = checked?.input === input ? checked.preview : null;
+  const unsupported = preview?.unsupported_lines ?? [];
+  const addresses = state ? [
+    {client: 'v2rayN', url: state.url},
+    {client: 'Clash Meta / Mihomo', url: state.mihomo_url},
+    {client: 'sing-box', url: state.sing_box_url},
+  ].filter(item => item.url) : [];
 
   async function run(action: () => Promise<void>) {
     const release = gate.acquire();
@@ -61,7 +75,7 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
   return <>
     <div className="page-intro">
       <h1>节点订阅</h1>
-      <p>合并多条节点链接，在这台电脑的 v2rayN 中用一个地址导入和刷新。</p>
+      <p>合并多条节点链接，发布后复制对应客户端的本机订阅地址。</p>
     </div>
     <section>
       <h2>订阅草稿</h2>
@@ -87,31 +101,37 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
           <Changes title="新增" nodes={preview.added} />
           <Changes title="移除" nodes={preview.removed} />
         </div>
+        {unsupported.length > 0 && <p>
+          第 {unsupported.join('、')} 行含当前无法转换的传输或参数。
+          {state?.mihomo_url ? '发布此版本会暂停 Clash Meta 和 sing-box 订阅。' : '此版本可用于 v2rayN。'}
+        </p>}
         <button disabled={busy || !preview.changed} onClick={() => void run(async () => {
           const published = await backend().PublishSubscription(input, preview.digest);
           setState(published);
           setChecked(null);
-          setMessage(`第 ${published.version} 版已发布，可在 v2rayN 中刷新。`);
-        })}>发布到本机</button>
+          setMessage(`第 ${published.version} 版已发布，可在客户端刷新。`);
+        })}>{unsupported.length ? '仅发布 v2rayN' : '发布到本机'}</button>
       </div>}
     </section>
     {state && <section>
       <h2>本机订阅</h2>
       <p>第 {state.version} 版 · {state.count} 条节点</p>
-      <label>v2rayN 订阅地址<input readOnly value={state.url} /></label>
-      <div className="actions">
-        <button disabled={busy} onClick={() => void run(async () => {
-          if (!await desktopRuntime()?.ClipboardSetText(state.url)) throw new Error('无法写入剪贴板');
-          setMessage('已复制订阅地址。');
-        })}>复制订阅地址</button>
-        {state.previous_version > 0 && <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
+      {addresses.map(({client, url}) => <div className="subscription-address" key={client}>
+        <label>{client} 订阅地址<input readOnly value={url} /></label>
+        <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
+          if (!await desktopRuntime()?.ClipboardSetText(url)) throw new Error('无法写入剪贴板');
+          setMessage(`已复制 ${client} 订阅地址。`);
+        })}>复制 {client} 地址</button>
+      </div>)}
+      <p><small>订阅地址和版本只在本次运行期间有效。刷新时请保持工作台打开。</small></p>
+      {state.previous_version > 0 && <div className="actions">
+        <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
           const restored = await backend().RollbackSubscription();
           setState(restored);
           setChecked(null);
-          setMessage(`已恢复第 ${restored.version} 版。请在 v2rayN 中刷新订阅。`);
-        })}>恢复第 {state.previous_version} 版</button>}
-      </div>
-      <small>订阅地址和版本只在本次运行期间有效。刷新时请保持工作台打开。</small>
+          setMessage(`已恢复第 ${restored.version} 版。请在客户端刷新订阅。`);
+        })}>恢复第 {state.previous_version} 版</button>
+      </div>}
     </section>}
     {message && <p className="status" role="status">{message}</p>}
   </>;

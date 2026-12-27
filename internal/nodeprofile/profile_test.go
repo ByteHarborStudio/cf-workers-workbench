@@ -3,6 +3,7 @@ package nodeprofile
 import (
 	"encoding/json"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestFormatOnlyForMatchingNode(t *testing.T) {
 		t.Fatal("invalid Trojan profile")
 	}
 	yaml, err := Format("mihomo", endpoint, key, source, "workers-node")
-	if err != nil || !strings.Contains(yaml, "uuid: "+key) || !strings.Contains(yaml, "server: "+u.Hostname()) || !strings.Contains(yaml, "path: "+VLESSPath) || !strings.Contains(yaml, "tls: true") || !strings.Contains(yaml, "password: "+key) || !strings.Contains(yaml, "path: "+TrojanPath) {
+	if err != nil || !strings.Contains(yaml, "uuid: "+strconv.Quote(key)) || !strings.Contains(yaml, "server: "+strconv.Quote(u.Hostname())) || !strings.Contains(yaml, "path: "+strconv.Quote(VLESSPath)) || !strings.Contains(yaml, "tls: true") || !strings.Contains(yaml, "password: "+strconv.Quote(key)) || !strings.Contains(yaml, "path: "+strconv.Quote(TrojanPath)) {
 		t.Fatal("invalid Mihomo profile")
 	}
 	if _, err := Format("vless", endpoint, key, source+"\n// edited", "workers-node"); err == nil {

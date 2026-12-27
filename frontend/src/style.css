@@ -152,6 +152,9 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 .subscription-changes { margin: 6px 0 12px; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
 .subscription-changes li { padding: 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .subscription-changes span { display: block; color: var(--muted); }
+.subscription-address { display: flex; align-items: end; flex-wrap: wrap; column-gap: 8px; }
+.subscription-address label { flex: 1 1 280px; min-width: 0; }
+.subscription-address button { margin-bottom: 8px; }
 .confirm-label { display: flex; gap: 8px; align-items: flex-start; font-weight: 450; }
 .confirm-label input { display: inline-block; min-height: auto; width: auto; margin: 4px 0 0; flex: none; accent-color: var(--accent); }
 

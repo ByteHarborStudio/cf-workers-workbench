@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 )
 
 const (
@@ -33,16 +34,19 @@ type Node struct {
 }
 
 type Preview struct {
-	Digest     string `json:"digest"`
-	Count      int    `json:"count"`
-	Duplicates int    `json:"duplicates"`
-	Changed    bool   `json:"changed"`
-	Added      []Node `json:"added"`
-	Removed    []Node `json:"removed"`
+	Digest           string `json:"digest"`
+	Count            int    `json:"count"`
+	Duplicates       int    `json:"duplicates"`
+	Changed          bool   `json:"changed"`
+	Added            []Node `json:"added"`
+	Removed          []Node `json:"removed"`
+	UnsupportedLines []int  `json:"unsupported_lines"`
 }
 
 type State struct {
 	URL             string `json:"url"`
+	MihomoURL       string `json:"mihomo_url"`
+	SingBoxURL      string `json:"sing_box_url"`
 	Count           int    `json:"count"`
 	Version         int    `json:"version"`
 	PreviousVersion int    `json:"previous_version"`
@@ -51,12 +55,16 @@ type State struct {
 type entry struct {
 	link string
 	node Node
+	line int
+	ws   *nodeprofile.WSNode
 }
 
 type revision struct {
 	version int
 	entries []entry
 	payload string
+	mihomo  string
+	singBox string
 }
 
 // Service owns one subscription for the lifetime of the desktop process.
@@ -74,12 +82,14 @@ func (s *Service) Inspect(input string) (Preview, error) {
 	if err != nil {
 		return Preview{}, err
 	}
+	_, unsupported := profileNodes(entries)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Preview{
 		Digest: fingerprint(s.current.version, entries), Count: len(entries), Duplicates: duplicates,
 		Changed: linkText(entries) != linkText(s.current.entries),
 		Added:   difference(entries, s.current.entries), Removed: difference(s.current.entries, entries),
+		UnsupportedLines: unsupported,
 	}, nil
 }
 
@@ -87,6 +97,14 @@ func (s *Service) Publish(input, digest string) (State, error) {
 	entries, _, err := parse(input)
 	if err != nil {
 		return State{}, err
+	}
+	next := revision{entries: entries, payload: base64.StdEncoding.EncodeToString([]byte(linkText(entries)))}
+	if nodes, unsupported := profileNodes(entries); len(unsupported) == 0 {
+		next.mihomo = nodeprofile.Mihomo(nodes)
+		next.singBox, err = nodeprofile.SingBox(nodes)
+		if err != nil {
+			return State{}, errors.New("无法生成 sing-box 配置")
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,11 +123,9 @@ func (s *Service) Publish(input, digest string) (State, error) {
 		}
 	}
 	s.nextVersion++
+	next.version = s.nextVersion
 	s.previous = s.current
-	s.current = revision{
-		version: s.nextVersion, entries: entries,
-		payload: base64.StdEncoding.EncodeToString([]byte(linkText(entries))),
-	}
+	s.current = next
 	return s.state(), nil
 }
 
@@ -135,10 +151,15 @@ func (s *Service) Close() {
 }
 
 func (s *Service) state() State {
-	return State{
+	state := State{
 		URL: "http://" + s.address + s.path, Count: len(s.current.entries),
 		Version: s.current.version, PreviousVersion: s.previous.version,
 	}
+	if s.current.mihomo != "" {
+		state.MihomoURL = state.URL + "/mihomo.yaml"
+		state.SingBoxURL = state.URL + "/sing-box.json"
+	}
+	return state
 }
 
 // start is called with the service mutex held.
@@ -165,8 +186,16 @@ func (s *Service) start() error {
 
 func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	payload := s.current.payload
-	valid := !s.closed && r.Host == s.address && r.URL.EscapedPath() == s.path && r.URL.RawQuery == ""
+	valid := !s.closed && r.Host == s.address && r.URL.RawQuery == ""
+	var payload, mediaType string
+	switch r.URL.EscapedPath() {
+	case s.path:
+		payload, mediaType = s.current.payload, "text/plain; charset=utf-8"
+	case s.path + "/mihomo.yaml":
+		payload, mediaType = s.current.mihomo, "application/yaml; charset=utf-8"
+	case s.path + "/sing-box.json":
+		payload, mediaType = s.current.singBox, "application/json"
+	}
 	s.mu.Unlock()
 	if !valid || payload == "" {
 		http.NotFound(w, r)
@@ -178,7 +207,7 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, payload)
@@ -225,7 +254,7 @@ func parse(input string) ([]entry, int, error) {
 		if link == "" {
 			continue
 		}
-		node, err := parseNode(link)
+		item, err := parseNode(link)
 		if err != nil {
 			return nil, 0, fmt.Errorf("第 %d 行%s", i+1, err)
 		}
@@ -237,7 +266,8 @@ func parse(input string) ([]entry, int, error) {
 			return nil, 0, errors.New("一个订阅最多支持 200 条节点链接")
 		}
 		seen[link] = struct{}{}
-		entries = append(entries, entry{link: link, node: node})
+		item.line = i + 1
+		entries = append(entries, item)
 	}
 	if len(entries) == 0 {
 		return nil, 0, errors.New("请添加至少一条节点链接")
@@ -245,24 +275,24 @@ func parse(input string) ([]entry, int, error) {
 	return entries, duplicates, nil
 }
 
-func parseNode(link string) (Node, error) {
+func parseNode(link string) (entry, error) {
 	u, err := url.Parse(link)
 	if err != nil || len(link) > 4096 || strings.ContainsFunc(link, unicode.IsControl) {
-		return Node{}, errors.New("包含无效的节点链接")
+		return entry{}, errors.New("包含无效的节点链接")
 	}
 	if u.Scheme != "vless" && u.Scheme != "trojan" {
-		return Node{}, errors.New("只接受 VLESS 或 Trojan 链接")
+		return entry{}, errors.New("只接受 VLESS 或 Trojan 链接")
 	}
 	port, err := strconv.Atoi(u.Port())
 	if err != nil || port < 1 || port > 65535 || u.Hostname() == "" || strings.ContainsFunc(u.Hostname(), unicode.IsSpace) || u.User == nil || u.User.Username() == "" {
-		return Node{}, errors.New("缺少有效的服务器、端口或节点凭据")
+		return entry{}, errors.New("缺少有效的服务器、端口或节点凭据")
 	}
 	if _, hasPassword := u.User.Password(); hasPassword {
-		return Node{}, errors.New("的节点凭据格式无效")
+		return entry{}, errors.New("的节点凭据格式无效")
 	}
 	if u.Scheme == "vless" {
 		if _, err := uuid.Parse(u.User.Username()); err != nil {
-			return Node{}, errors.New("的 VLESS UUID 格式无效")
+			return entry{}, errors.New("的 VLESS UUID 格式无效")
 		}
 	}
 	label := strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -271,5 +301,8 @@ func parseNode(link string) (Node, error) {
 		}
 		return r
 	}, u.Fragment))
-	return Node{Label: label, Endpoint: u.Host, Protocol: strings.ToUpper(u.Scheme)}, nil
+	return entry{
+		link: link, node: Node{Label: label, Endpoint: u.Host, Protocol: strings.ToUpper(u.Scheme)},
+		ws: websocketNode(u, port, label),
+	}, nil
 }
