@@ -17,7 +17,7 @@ CF Workers Workbench R05.2 · Windows x64 预览版
 
 节点功能位于“本地项目”。点“新建 Workers 节点”后，按工作区顺序操作。
 1. 验证 API Token 并选择 Cloudflare 账户，再返回节点工作区。
-2. 生成首次创建计划，核对目标账户和 Worker 后确认执行。
+2. 生成首次创建计划，核对目标账户和自动生成的 Worker 名称，勾选确认后点击执行。
 3. 核对活动版本后，检查并启用该 Worker 的 workers.dev 地址，运行 HTTPS 检查。
 4. 保存 UUID，选择 v2rayN、Clash Meta / Mihomo 或 sing-box 导出配置，并在客户端实测。
 v2rayN 可复制 VLESS 或 Trojan 链接。Clash 可保存 YAML，sing-box 可保存所选协议的 JSON。
