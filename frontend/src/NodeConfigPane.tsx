@@ -21,7 +21,6 @@ export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink
   const canExport=hasKey&&!blockedReason&&!busy;
 
   return <div className="result node-client">
-    <h3>客户端配置</h3>
     <div className="node-client-selects">
       <label>客户端<select value={client} disabled={busy} onChange={e=>setClient(e.target.value as Client)}>
         <option value="v2rayn">v2rayN</option>
@@ -41,5 +40,6 @@ export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink
       <button className="node-secondary" disabled={busy||!hasKey} onClick={onCopyKey}>复制 UUID</button>
     </div>
     <small>{blockedReason||(!hasKey?'请粘贴该节点的 UUID。':'配置含节点凭据，请私下保存。')}</small>
+    {!blockedReason&&<p>把配置导入所选客户端，再通过该节点发起一次请求，确认能收到预期响应。</p>}
   </div>;
 }

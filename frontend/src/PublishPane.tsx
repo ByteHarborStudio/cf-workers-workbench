@@ -19,19 +19,21 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeSHA256?:string;renderClientConfig?:(blockedReason:string)=>ReactNode};
+type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;clientConfig:(blockedReason:string)=>ReactNode};
+type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeWorkflow?:NodeWorkflow};
 
-export default function PublishPane({draftId,revision,saved,accountId,gate,busy,nodeSHA256,renderClientConfig}:Props){
+export default function PublishPane({draftId,revision,saved,accountId,gate,busy,nodeWorkflow}:Props){
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[typed,setTyped]=useState(''),[accepted,setAccepted]=useState(false),[rollback,setRollback]=useState('');
  const [publicConsent,setPublicConsent]=useState(false);
  const [copyMessage,setCopyMessage]=useState('');
+ const [feedbackStep,setFeedbackStep]=useState<'deployment'|'address'>('deployment');
  const key=accountId+'|'+draftId+'|'+revision;
  const keyRef=useRef(key);keyRef.current=key;
  const running=useRef(false);
  const generation=useRef(0);
  function valid(s:State,k:string){return keyRef.current===k&&s.account===accountId&&s.draft_id===draftId}
- async function run(fn:()=>Promise<State>){
-  const release=gate.acquire();if(!release)return;running.current=true;setMessage('');setPublicConsent(false);setCopyMessage('');const k=key;generation.current++;
+ async function run(fn:()=>Promise<State>,step:'deployment'|'address'='deployment'){
+  const release=gate.acquire();if(!release)return;running.current=true;setFeedbackStep(step);setMessage('');setPublicConsent(false);setCopyMessage('');const k=key;generation.current++;
   try{const s=await fn();if(valid(s,k))setState(s);else if(keyRef.current===k)setMessage('账户或草稿范围已改变')}
   catch(e){if(keyRef.current===k){setMessage(errText(e));try{const s=await backend().PublishState(draftId);if(valid(s,k))setState(s)}catch{}}}
   finally{running.current=false;release()}
@@ -52,25 +54,27 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  function prepare(op:string,target=''){setTyped('');setAccepted(false);void run(()=>backend().PreparePublish(draftId,revision,op,target))}
  const verified=task?.status==='verified';
  const activeHash=scoped?.versions?.find(version=>version.id===scoped.active_version)?.sha256;
- const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!verified||activeHash!==nodeSHA256?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled?'请先检查并启用 workers.dev 地址。':'';
+ const nodePublished=saved&&verified&&activeHash===nodeWorkflow?.sourceHash;
+ const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled?'请先检查并启用 workers.dev 地址。':'';
+ const activeStep=!accountId?1:!nodePublished?2:!endpoint?.enabled?3:4;
  const endpointPanel=scoped&&verified&&<div className="result node-address">
-   <h3>workers.dev 公网地址</h3>
+   {!nodeWorkflow&&<h3>workers.dev 公网地址</h3>}
    {endpoint&&<p>{endpoint.url?`${endpoint.enabled?'已启用':'未启用'} · ${endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
    <div className="actions">
-     <button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId))}>检查 workers.dev 地址</button>
+     <button disabled={busy} onClick={()=>run(()=>backend().CheckWorkersDev(draftId),'address')}>检查 workers.dev 地址</button>
      {endpoint?.url&&<button disabled={busy} onClick={()=>void copyAddress(endpoint.url)}>复制地址</button>}
-     {endpoint?.enabled&&<button disabled={busy} onClick={()=>run(()=>backend().ProbeWorkersDev(draftId))}>验证公网 HTTPS</button>}
+     {endpoint?.enabled&&<button disabled={busy} onClick={()=>run(()=>backend().ProbeWorkersDev(draftId),'address')}>验证公网 HTTPS</button>}
    </div>
    {endpoint?.url&&!endpoint.enabled&&<>
      <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
-     <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent))}>启用 workers.dev 地址</button>
+     <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent),'address')}>启用 workers.dev 地址</button>
    </>}
    {scoped.reachability&&<p role="status">{publicResult(scoped.reachability)}</p>}
    {copyMessage&&<p role="status">{copyMessage}</p>}
  </div>;
- return <section><h2>{renderClientConfig?'节点部署与连接':'隔离云端发布（实验性）'}</h2>
+ const deployment=<>
  <p>发布范围限于工作台随机命名的隔离 Worker。上线操作可能产生 Cloudflare 账单费用。</p>
- {!accountId&&<small className="sub">请连接具有目标账户 Workers 权限的受限 Token。</small>}
+ {!accountId&&<small className="sub">请先连接具有目标账户 Workers 权限的 Token。</small>}
  {!saved&&<small className="sub">先保存草稿后再发布。</small>}
  {accountId&&draftId&&<div className="actions"><button disabled={busy} onClick={()=>run(()=>backend().PublishState(draftId))}>读取本地发布记录</button></div>}
  {scoped&&<><dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>
@@ -80,11 +84,36 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  <label>请完整输入隔离 Worker 名称<input value={typed} disabled={busy} placeholder={currentPlan.worker} onChange={e=>setTyped(e.target.value)}/></label>
  <label className="confirm-label"><input type="checkbox" checked={accepted} disabled={busy} onChange={e=>setAccepted(e.target.checked)}/>我明确授权上述真实云端操作，已确认账户权限和可能产生的费用，并确认源码可以对外运行。</label>
  <button disabled={busy||!saved||typed!==currentPlan.worker||!accepted} onClick={()=>{const p=currentPlan,confirmation=typed,consent=accepted;setAccepted(false);setTyped('');void run(()=>backend().ExecutePublish(draftId,revision,p.id,p.digest,confirmation,consent))}}>确认执行 {names[currentPlan.operation]??'发布'}</button></div>}
- </>}
- {renderClientConfig?<div className="node-connection-grid">
-   {endpointPanel||<div className="result node-address"><h3>workers.dev 公网地址</h3><p>核对活动版本后可检查并启用地址。</p></div>}
-   {renderClientConfig(exportBlockedReason)}
- </div>:endpointPanel}
+ </>}</>;
+ const feedback=<>
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
- </section>
+ </>;
+ if(!nodeWorkflow)return <section><h2>隔离云端发布（实验性）</h2>{deployment}{endpointPanel}{feedback}</section>;
+ return <section className="node-workflow" aria-labelledby="node-workflow-title">
+   <h2 id="node-workflow-title">节点部署与连接</h2>
+   <ol className="node-steps" role="list">
+     <li aria-current={activeStep===1?'step':undefined}>
+       <h3>连接 Cloudflare 账户</h3>
+       <div className="node-account">
+         <p>{accountId?`目标账户 · ${nodeWorkflow.accountName||accountId}`:'验证 API Token 并选择要部署节点的账户。'}</p>
+         <button className="node-secondary" disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
+       </div>
+     </li>
+     <li aria-current={activeStep===2?'step':undefined}>
+       <h3>创建或更新节点</h3>
+       {deployment}
+       {feedbackStep==='deployment'&&feedback}
+     </li>
+     <li aria-current={activeStep===3?'step':undefined}>
+       <h3>检查 workers.dev 公网地址</h3>
+       {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
+       {endpoint?.enabled&&<small>HTTPS 检查验证公网入口。节点连通需在客户端实测。</small>}
+       {feedbackStep==='address'&&feedback}
+     </li>
+     <li aria-current={activeStep===4?'step':undefined}>
+       <h3>导出配置并在客户端验证</h3>
+       {nodeWorkflow.clientConfig(exportBlockedReason)}
+     </li>
+   </ol>
+ </section>;
 }
