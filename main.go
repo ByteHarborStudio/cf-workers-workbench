@@ -19,6 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/draft"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/linecheck"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
@@ -299,6 +300,30 @@ func (a *App) CheckWorkersDev(id string) (publish.State, error) {
 
 func (a *App) ProbeWorkersDev(id string) (WorkersDevCheck, error) {
 	return a.workersDev(id, true)
+}
+
+func (a *App) DiagnoseNodeLines(id string, revision int64) (linecheck.Report, error) {
+	done, err := a.begin()
+	if err != nil {
+		return linecheck.Report{}, err
+	}
+	defer done()
+	artifact, err := a.artifact(id, revision)
+	if err != nil {
+		return linecheck.Report{}, err
+	}
+	if !strings.HasPrefix(artifact.Source, nodeprofile.SourcePrefix) {
+		return linecheck.Report{}, fmt.Errorf("请打开工作台创建的节点草稿")
+	}
+	ctx, controller, err := a.publishSession()
+	if err != nil {
+		return linecheck.Report{}, err
+	}
+	endpoint, err := controller.PublishedEndpoint(ctx, artifact)
+	if err != nil {
+		return linecheck.Report{}, err
+	}
+	return linecheck.CheckWorkersDev(ctx, endpoint.URL)
 }
 
 func (a *App) workersDev(id string, probe bool) (WorkersDevCheck, error) {

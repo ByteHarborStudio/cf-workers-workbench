@@ -214,6 +214,14 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 .node-advanced section { margin: 12px 0 0; }
 .probe-result { padding: 7px 9px; border-radius: 6px; color: var(--bad); background: #fff0ec; }
 .probe-result[data-passed=true] { color: var(--good); background: #e9f7f1; }
+.line-check-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.line-check-heading h3 { margin: 0; }
+.line-check-scroll { overflow-x: auto; margin-bottom: 8px; }
+.line-check-table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; font-size: 13px; }
+.line-check-table th, .line-check-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.line-check-table th[scope=rowgroup] { overflow-wrap: anywhere; }
+.line-check-table td[data-status=passed] { color: var(--good); }
+.line-check-table td[data-status]:not([data-status=passed]) { color: var(--bad); }
 
 @media (max-width: 790px) {
   .shell { grid-template-columns: 145px minmax(0, 1fr); }

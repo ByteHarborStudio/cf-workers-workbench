@@ -14,6 +14,7 @@ import (
 
 const VLESSPath = "/vless"
 const TrojanPath = "/trojan"
+const SourcePrefix = "// CF Workers Workbench node v1\n"
 
 //go:embed worker.mjs
 var template string

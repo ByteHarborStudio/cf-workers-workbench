@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ActionGate} from './actionGate';
 import {connectionLabels,type ConnectionCheck} from './connection';
 import {desktopRuntime} from './desktopRuntime';
+import NodeLineCheck from './NodeLineCheck';
 type Plan={id:string;account:string;draft_id:string;worker:string;operation:string;revision:number;sha256:string;compatibility_date:string;base_deployment:string;base_version:string;target:string;marker:string;expires:string;digest:string};
 type Version={id:string;marker:string;sha256:string;revision:number};
 type Task={operation:string;worker:string;status:string;pending:string;version:string;deployment:string;diagnostic?:string};
@@ -122,6 +123,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        <h3>检查 workers.dev 公网地址</h3>
        {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
        {endpoint?.enabled&&<small>HTTPS 检查验证公网入口。节点连通需在客户端实测。</small>}
+       {nodePublished&&endpoint?.enabled&&<NodeLineCheck key={`${key}|${scoped?.active_version}|${endpoint.url}`} draftId={draftId} revision={revision} gate={gate} busy={busy}/>}
        {feedbackStep==='address'&&feedback}
      </li>
      <li aria-current={activeStep===4?'step':undefined}>
