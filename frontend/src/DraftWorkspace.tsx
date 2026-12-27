@@ -12,6 +12,7 @@ type Plan={draft_id:string;revision:number;name:string;account:string;source_sha
 type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;SaveDraft(d:Draft):Promise<Draft>;ImportWorker():Promise<string>;ChooseWorkerd():Promise<string>;PreviewDraft(id:string,revision:number,path:string,confirmed:boolean):Promise<Preview>;PlanDraft(id:string,revision:number):Promise<Plan>;
   NewNodeDraft():Promise<{draft:Draft;key:string}>;
   ExportNodeLink(id:string,revision:number,key:string,protocol:string):Promise<string>;
+  ExportNodeLinks(id:string,revision:number,key:string,target:DomainTarget):Promise<string[]>;
   ExportDomainNodeLink(id:string,revision:number,key:string,protocol:string,target:DomainTarget):Promise<string>;
   SaveDomainNodeConfig(id:string,revision:number,key:string,format:string,target:DomainTarget):Promise<boolean>;
   SaveClashConfig(id:string,revision:number,key:string):Promise<boolean>;
@@ -20,9 +21,9 @@ type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;Sav
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 function fresh():Draft{return {id:'',name:'hello-worker',source:"export default {\n  async fetch(request) {\n    return new Response('Hello from Workers!', {\n      headers: { 'Content-Type': 'text/plain; charset=utf-8' },\n    });\n  },\n};\n",compatibility_date:new Date().toISOString().slice(0,10),revision:0,sha256:'',updated:''}}
 
-type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean;onAddToSubscription?:(link:string)=>void};
+type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean;onAddToSubscription?:(links:string[])=>void;openSubscriptions?:()=>void};
 
-export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy,onAddToSubscription}:Props){
+export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy,onAddToSubscription,openSubscriptions}:Props){
 const [draft,setDraft]=useState<Draft>(fresh),[list,setList]=useState<Summary[]>([]),[chosen,setChosen]=useState(''),[dirty,setDirty]=useState(false),[message,setMessage]=useState('新建或打开本地 Worker 草稿。'),[runtimePath,setRuntimePath]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plan,setPlan]=useState<Plan|null>(null);
 const accountRef=useRef(accountId);accountRef.current=accountId;
 const editable=!busy,saved=!!draft.id&&!dirty;
@@ -54,8 +55,8 @@ const editor=<>
   <small>{draft.id?`本地版本 ${draft.revision}${dirty?' · 有未保存修改':''}`:'新草稿 · 尚未保存'}。源码保存在本机，不要将 API Token 或生产密钥写进源码。</small>
 </>;
 const messageBox=<p role="status" className="status">{busy?'处理中…':message}</p>;
-const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
-  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
+const publishPane=<PublishPane key={draft.id} draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
+  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,openSubscriptions,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
     onCopyKey={()=>run(async()=>{
       if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
       setMessage('已复制节点 UUID。');
@@ -67,8 +68,13 @@ const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} save
     })}
     onAddToSubscription={onAddToSubscription && (protocol=>run(async()=>{
       const link=await (target?backend().ExportDomainNodeLink(draft.id,draft.revision,nodeKey,protocol,target):backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol));
-      onAddToSubscription(link);
+      onAddToSubscription([link]);
       setMessage('节点链接已加入草稿。打开左侧“节点订阅”可预览并发布。');
+    }))}
+    onAddBoth={onAddToSubscription && (()=>run(async()=>{
+      const links=await backend().ExportNodeLinks(draft.id,draft.revision,nodeKey,target??{zone:'',hostname:''});
+      onAddToSubscription(links);
+      setMessage('VLESS 和 Trojan 已汇总到订阅草稿。');
     }))}
     onSaveClash={()=>run(async()=>{
       const saved=await (target?backend().SaveDomainNodeConfig(draft.id,draft.revision,nodeKey,'mihomo',target):backend().SaveClashConfig(draft.id,draft.revision,nodeKey));

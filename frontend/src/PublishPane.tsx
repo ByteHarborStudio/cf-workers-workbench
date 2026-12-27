@@ -21,14 +21,22 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
+type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;openSubscriptions?:()=>void;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
 type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeWorkflow?:NodeWorkflow};
+const modules=[
+ {id:'deployment',label:'节点部署'},
+ {id:'address',label:'域名接入'},
+ {id:'lines',label:'IP 优选'},
+ {id:'export',label:'批量节点'},
+] as const;
+type NodeModule=typeof modules[number]['id'];
 
 export default function PublishPane({draftId,revision,saved,accountId,gate,busy,nodeWorkflow}:Props){
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[acceptedDigest,setAcceptedDigest]=useState(''),[rollback,setRollback]=useState('');
  const [publicConsent,setPublicConsent]=useState(false);
  const [copyMessage,setCopyMessage]=useState('');
  const [domainChoice,setDomainChoice]=useState<{key:string; target:DomainTarget}>();
+ const [module,setModule]=useState<NodeModule>('deployment');
  const [feedbackStep,setFeedbackStep]=useState<'deployment'|'address'>('deployment');
  const key=accountId+'|'+draftId+'|'+revision;
  const keyRef=useRef(key);keyRef.current=key;
@@ -61,10 +69,10 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  const nodePublished=saved&&verified&&activeHash===nodeWorkflow?.sourceHash;
  const domainKey=`${key}|${scoped?.active_version}|${scoped?.active_deployment}`;
  const customTarget=domainChoice?.key===domainKey?domainChoice.target:undefined;
+ const addressReady=nodePublished&&!!(customTarget||endpoint?.enabled);
  const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled&&!customTarget?'请先启用 workers.dev 地址或绑定自定义测试域名。':'';
  const probe=scoped?.reachability;
  const httpsPassed=!!probe?.reachable&&probe.http_status>=200&&probe.http_status<300;
- const activeStep=!accountId?1:!nodePublished?2:customTarget||endpoint?.enabled&&httpsPassed?4:3;
  const httpsStatus=probe?(httpsPassed?'已收到成功响应':probe.reachable?`HTTP ${probe.http_status}`:connectionLabels[probe.stage]??'检查失败'):'尚未检查';
  const endpointPanel=scoped&&verified&&<div className="result node-address">
    {!nodeWorkflow&&<h3>workers.dev 公网地址</h3>}
@@ -103,41 +111,58 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  </>;
  if(!nodeWorkflow)return <section><h2>隔离云端发布（实验性）</h2>{deployment}{endpointPanel}{feedback}</section>;
  return <section className="node-workflow" aria-labelledby="node-workflow-title">
-   <div className="workflow-heading"><h2 id="node-workflow-title">节点部署与连接</h2><span className="step-count">第 {activeStep} 步，共 4 步</span></div>
+   <h2 id="node-workflow-title">节点流程</h2>
+   <nav className="node-modules" aria-label="节点操作模块">
+     {modules.map(({id,label})=><button key={id} className="secondary-button" aria-current={module===id?'page':undefined}
+       aria-controls={`node-module-${id}`} disabled={busy} onClick={()=>setModule(id)}>{label}</button>)}
+     {nodeWorkflow.openSubscriptions&&<button className="secondary-button" disabled={busy} onClick={nodeWorkflow.openSubscriptions}>节点订阅</button>}
+   </nav>
    <dl className="workflow-status">
      <div><dt>活动部署</dt><dd data-state={nodePublished?'good':'neutral'}>{nodePublished?'已核对当前版本':'待核对'}</dd></div>
      <div><dt>公网地址</dt><dd data-state={customTarget||endpoint?.enabled?'good':'neutral'}>{customTarget?.hostname??(endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查')}</dd></div>
      <div><dt>workers.dev HTTPS</dt><dd data-state={probe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
      <div><dt>客户端配置</dt><dd data-state={exportBlockedReason?'neutral':'ready'}>{exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
    </dl>
-   <ol className="node-steps" role="list">
-     <li aria-current={activeStep===1?'step':undefined}>
-       <h3>连接 Cloudflare 账户</h3>
+   <div className="node-module" id="node-module-deployment" hidden={module!=='deployment'}>
+       <h3>节点部署</h3>
        <div className="node-account">
          <p>{accountId?`目标账户 · ${nodeWorkflow.accountName||accountId}`:'验证 API Token 并选择要部署节点的账户。'}</p>
          <button className={accountId?'secondary-button':undefined} disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
        </div>
-     </li>
-     <li aria-current={activeStep===2?'step':undefined}>
-       <h3>创建或更新节点</h3>
        {deployment}
        {feedbackStep==='deployment'&&feedback}
-     </li>
-     <li aria-current={activeStep===3?'step':undefined}>
-       <h3>配置并检查公网入口</h3>
+       {nodePublished&&<div className="actions">
+         <button className="secondary-button" disabled={busy} onClick={()=>setModule('address')}>进入域名接入</button>
+       </div>}
+   </div>
+   <div className="node-module" id="node-module-address" hidden={module!=='address'}>
+       <h3>域名接入</h3>
        {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
-       {endpoint?.enabled&&<small>HTTPS 检查验证公网入口。节点连通需在客户端实测。</small>}
        {nodePublished&&<CustomDomainPane key={domainKey} id={draftId} revision={revision} gate={gate} busy={busy}
          selected={customTarget} onSelect={target=>setDomainChoice(target?{key:domainKey,target}:undefined)}/>}
-       {nodePublished&&(customTarget||endpoint?.enabled)&&<NodeLineCheck key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}
-         draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget}/>}
        {feedbackStep==='address'&&feedback}
-     </li>
-     <li aria-current={activeStep===4?'step':undefined}>
-       <h3>导出配置并在客户端验证</h3>
-       {customTarget&&<p>配置地址 · {customTarget.hostname}</p>}
+       <div className="actions">
+         {nodePublished?(addressReady&&<button className="secondary-button" disabled={busy} onClick={()=>setModule('lines')}>进入 IP 优选</button>):
+          <button className="secondary-button" disabled={busy} onClick={()=>setModule('deployment')}>前往节点部署</button>}
+       </div>
+   </div>
+   <div className="node-module" id="node-module-lines" hidden={module!=='lines'}>
+       <h3>IP 优选</h3>
+       {addressReady?<><p>检测 DNS 返回的公网 IP，按握手通过情况和耗时排列。</p>
+         <NodeLineCheck key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}
+           draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget}/>
+         <div className="actions"><button className="secondary-button" disabled={busy} onClick={()=>setModule('export')}>进入批量节点</button></div>
+       </>:<><p>{exportBlockedReason}</p>
+         <button className="secondary-button" disabled={busy} onClick={()=>setModule(nodePublished?'address':'deployment')}>{nodePublished?'前往域名接入':'前往节点部署'}</button>
+       </>}
+   </div>
+   <div className="node-module" id="node-module-export" hidden={module!=='export'}>
+       <h3>批量节点</h3>
+       {addressReady&&<p>配置地址 · {customTarget?.hostname??endpoint?.url}</p>}
        {nodeWorkflow.clientConfig(exportBlockedReason, customTarget)}
-     </li>
-   </ol>
+       {!addressReady&&<div className="actions">
+         <button className="secondary-button" disabled={busy} onClick={()=>setModule(nodePublished?'address':'deployment')}>{nodePublished?'前往域名接入':'前往节点部署'}</button>
+       </div>}
+   </div>
  </section>;
 }

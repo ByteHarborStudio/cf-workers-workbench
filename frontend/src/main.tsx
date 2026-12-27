@@ -74,18 +74,19 @@ async function refreshKV(){const r=await invoke<{items:KV[];complete:boolean}>('
 async function refreshEvents(){setEvents([]);setPublishEvents([]);setEvents(await invoke<Event[]>('list_events'));setPublishEvents(await invoke<PublishEvent[]>('list_publish_events'));setMessage('本地日志已读取。');}
 function navigate(id:Page){if(gate.busy)return;if(id!=='account')setReturnToNode(false);setPage(id);if(id==='projects')void run(refreshWorkers);else if(id==='resources')void run(refreshKV);else if(id==='activity')void run(refreshEvents);else if(id==='local')setMessage('本地运行检查无需连接 Cloudflare。');}
 function openNodeAccount(){if(gate.busy)return;setReturnToNode(true);navigate('account');}
-function addToSubscription(link:string){
+function addToSubscription(links:string[]){
   setSubscriptionInput(input=>{
-    const rows=input.split('\n');
-    if(rows.some(row=>row.trim()===link))return input;
-    return input.trim()?`${input.trimEnd()}\n${link}`:link;
+    const existing=new Set(input.split('\n').map(row=>row.trim()));
+    const additions=[...new Set(links)].filter(link=>!existing.has(link));
+    if(!additions.length)return input;
+    return [input.trimEnd(),...additions].filter(Boolean).join('\n');
   });
 }
 return <><header className="app-header">
   <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div><strong>Workers 工作台</strong><small className="sub">Cloudflare · R05.2 预览版</small></div></div>
   <div className="account-pill" data-connected={!!session.account}><span className="account-dot" aria-hidden="true"/>{session.account?.name??'未连接账户'}</div>
 </header><div className="shell"><aside className="sidebar" aria-label="工作台导航">{navigation.map(({id,label,requiresAccount})=><button aria-current={page===id?'page':undefined} className={page===id?'active':''} key={id} disabled={busy||!!requiresAccount&&!session.account} onClick={()=>navigate(id)}>{label}</button>)}</aside><main>
-<div hidden={page!=='nodes'}><DraftWorkspace nodeMode active={page==='nodes'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy} onAddToSubscription={addToSubscription}/></div>
+<div hidden={page!=='nodes'}><DraftWorkspace nodeMode active={page==='nodes'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy} onAddToSubscription={addToSubscription} openSubscriptions={()=>navigate('subscriptions')}/></div>
 <div hidden={page!=='subscriptions'}><SubscriptionWorkspace input={subscriptionInput} onInput={setSubscriptionInput} gate={gate} busy={busy}/></div>
 <div hidden={page!=='drafts'}><DraftWorkspace active={page==='drafts'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy}/></div>
 {page==='local'&&<><h1>本地运行检查</h1><p>通过已安装的官方 workerd 运行一个临时 Worker，检查真实 HTTP 响应。不会连接或修改 Cloudflare 云端资源。</p><section><label>workerd 可执行文件<input value={runtimePath} disabled={busy} onChange={e=>{setRuntimePath(e.target.value);setLocalResult(null);}} placeholder="留空则从 PATH 查找 workerd"/></label><div className="actions"><button disabled={busy} onClick={()=>run(async()=>{const p=await invoke<string>('choose_workerd');if(p){setRuntimePath(p);setLocalResult(null);setMessage('已选择运行器。');}})}>选择文件</button><button disabled={busy} onClick={()=>run(async()=>{setLocalResult(null);const result=await invoke<LocalResult>('local_check',{path:runtimePath.trim()});setLocalResult(result);setMessage(result.passed?'本地 Worker 运行验证通过。':'本地 Worker 验证未通过。');})}>开始检查</button></div><small>此功能为可选诊断。应用本身不捆绑 workerd，也无需安装它即可使用只读管理功能。</small>{localResult&&<div className="result"><h2>{localResult.passed?'本地运行通过':'本地运行未通过'}</h2><dl className="details"><dt>运行器</dt><dd>{localResult.runtime}</dd><dt>HTTP 状态</dt><dd>{localResult.http_status}</dd><dt>响应校验</dt><dd>{localResult.matched?'匹配本次检查':'不匹配'}</dd><dt>检查耗时</dt><dd>{localResult.duration_ms} ms</dd></dl><p>这是本地运行结果，不代表 Cloudflare 云端部署成功。</p></div>}</section></>}

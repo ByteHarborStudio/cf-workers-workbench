@@ -125,6 +125,19 @@ func (a *App) ExportNodeLink(id string, rev int64, key, protocol string) (string
 	return a.nodeConfiguration(id, rev, key, protocol, nil)
 }
 
+func (a *App) ExportNodeLinks(id string, rev int64, key string, domain publish.DomainTarget) ([]string, error) {
+	done, err := a.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var target *publish.DomainTarget
+	if domain.Zone != "" || domain.Hostname != "" {
+		target = &domain
+	}
+	return a.nodeConfigurations(id, rev, key, []string{"vless", "trojan"}, target)
+}
+
 func (a *App) SaveClashConfig(id string, rev int64, key string) (bool, error) {
 	return a.saveNodeConfig(id, rev, key, "mihomo", runtime.SaveDialogOptions{
 		Title: "保存 Clash Meta / Mihomo 配置", DefaultFilename: "workers-node.yaml",
@@ -175,30 +188,51 @@ func (a *App) saveNodeConfig(id string, rev int64, key, format string, options r
 }
 
 func (a *App) nodeConfiguration(id string, rev int64, key, format string, domain *publish.DomainTarget) (string, error) {
-	d, err := a.drafts.Get(a.appContext(), id)
+	configs, err := a.nodeConfigurations(id, rev, key, []string{format}, domain)
 	if err != nil {
 		return "", err
 	}
-	if d.Revision != rev {
-		return "", fmt.Errorf("草稿已经改变，请重新打开")
+	return configs[0], nil
+}
+
+func (a *App) nodeConfigurations(id string, rev int64, key string, formats []string, domain *publish.DomainTarget) ([]string, error) {
+	d, err := a.drafts.Get(a.appContext(), id)
+	if err != nil {
+		return nil, err
 	}
+	if d.Revision != rev {
+		return nil, fmt.Errorf("草稿已经改变，请重新打开")
+	}
+	var address string
+	formatConfig := nodeprofile.Format
 	if domain != nil {
 		_, endpoint, err := a.confirmedDomainEndpoint(id, rev, *domain)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		return nodeprofile.FormatForVerifiedDomain(format, endpoint, key, d.Source, d.Name)
+		address = endpoint
+		formatConfig = nodeprofile.FormatForVerifiedDomain
+	} else {
+		ctx, c, err := a.publishSession()
+		if err != nil {
+			return nil, err
+		}
+		artifact := publish.Artifact{ID: d.ID, Revision: d.Revision, Source: d.Source, Date: d.CompatibilityDate, Hash: d.SHA256}
+		endpoint, err := c.PublishedEndpoint(ctx, artifact)
+		if err != nil {
+			return nil, err
+		}
+		address = endpoint.URL
 	}
-	ctx, c, err := a.publishSession()
-	if err != nil {
-		return "", err
+	configs := make([]string, 0, len(formats))
+	for _, format := range formats {
+		config, err := formatConfig(format, address, key, d.Source, d.Name)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, config)
 	}
-	artifact := publish.Artifact{ID: d.ID, Revision: d.Revision, Source: d.Source, Date: d.CompatibilityDate, Hash: d.SHA256}
-	endpoint, err := c.PublishedEndpoint(ctx, artifact)
-	if err != nil {
-		return "", err
-	}
-	return nodeprofile.Format(format, endpoint.URL, key, d.Source, d.Name)
+	return configs, nil
 }
 func (a *App) ImportWorker() (string, error) {
 	p, e := a.pickFile(runtime.OpenDialogOptions{Title: "导入 JavaScript Worker 单模块", Filters: []runtime.FileFilter{{DisplayName: "JavaScript", Pattern: "*.js;*.mjs"}}})

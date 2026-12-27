@@ -15,11 +15,13 @@ CF Workers Workbench R05.2 · Windows x64 预览版
 安装并指定官方 workerd 后可运行草稿预览。若草稿日期超出该运行器支持的范围，应用会显示
 当前运行器支持的最新日期。软件运行无需 Go 或 Node，包内未捆绑 workerd。
 
-在左侧打开“节点工作区”。点“新建 Workers 节点”后，按工作区顺序操作。
-1. 验证 API Token 并选择 Cloudflare 账户，再返回节点工作区。
-2. 生成首次创建计划，核对目标账户和自动生成的 Worker 名称，勾选确认后点击执行。
-3. 核对活动版本后，检查并启用该 Worker 的 workers.dev 地址，运行 HTTPS 检查。
-4. 保存 UUID，选择 v2rayN、Clash Meta / Mihomo 或 sing-box 导出配置，并在客户端实测。
+在左侧打开“节点工作区”。点“新建 Workers 节点”后，按顶部模块顺序操作。
+1. 节点部署。验证 API Token 并选择 Cloudflare 账户。生成创建或更新计划，核对目标后确认。
+2. 域名接入。启用该 Worker 的 workers.dev 地址或绑定自定义测试子域名，然后验证 HTTPS。
+3. IP 优选。查看 DNS 返回的各个 IP 和握手结果，筛选后再用客户端发起真实流量。
+4. 批量节点。填入 UUID，点“批量加入 VLESS 和 Trojan”会把当前入口的两种协议一起加入草稿。
+   也可分别导出 v2rayN 链接、Clash Meta / Mihomo 配置和 sing-box 配置。
+5. 节点订阅。预览、发布或回退本机订阅。
 v2rayN 可复制 VLESS 或 Trojan 链接。Clash 可保存 YAML，sing-box 可保存所选协议的 JSON。
 sing-box 配置默认在 127.0.0.1:2080 提供 HTTP/SOCKS 入口，不改动系统代理。
 两种协议通过 WebSocket/TLS 承载 TCP。配置中含有可连接节点的凭据，请勿公开。
@@ -27,7 +29,7 @@ sing-box 配置默认在 127.0.0.1:2080 提供 HTTP/SOCKS 入口，不改动系�
 启用地址后可点“检测节点线路”，查看域名解析到的公网 IP，以及 VLESS 和 Trojan 的
 TCP、TLS 证书验证和 WebSocket 握手结果。双协议握手成功的地址按本次耗时排列。
 线路检测通过本机直连执行，握手阶段不发送节点凭据。实际流量仍需用客户端验证。
-如果用自有域名测试，在节点工作区展开“使用自定义测试域名”。填写当前账户内的
+如果用自有域名测试，在“域名接入”展开“使用自定义测试域名”。填写当前账户内的
 Cloudflare 区域域名以及一个尚未占用的完整测试子域名，先点“预检自定义域名”。
 确认目标 Worker 然后勾选绑定。Cloudflare 创建所需的 DNS 记录。绑定后可验证 HTTPS，
 也可选择“用此域名导出节点”。该操作需要 Workers Scripts 编辑、区域读取和 DNS 读取权限。
