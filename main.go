@@ -23,6 +23,7 @@ import (
 	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/subscription"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
 )
 
@@ -30,12 +31,13 @@ import (
 var assets embed.FS
 
 type App struct {
-	service     *workbench.Service
-	drafts      *draft.Store
-	publishing  *publish.Store
-	ctx         context.Context
-	ui          context.Context
-	operationMu sync.Mutex
+	service      *workbench.Service
+	drafts       *draft.Store
+	publishing   *publish.Store
+	subscription subscription.Service
+	ctx          context.Context
+	ui           context.Context
+	operationMu  sync.Mutex
 }
 
 // The UI shares a single interaction gate; enforce the same invariant here
@@ -55,6 +57,29 @@ func (a *App) appContext() context.Context {
 }
 func (a *App) ListDrafts() ([]draft.Summary, error)    { return a.drafts.List(a.appContext()) }
 func (a *App) GetDraft(id string) (draft.Draft, error) { return a.drafts.Get(a.appContext(), id) }
+
+func (a *App) InspectSubscription(input string) (subscription.Preview, error) {
+	return a.subscription.Inspect(input)
+}
+
+func (a *App) PublishSubscription(input, digest string) (subscription.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return subscription.State{}, err
+	}
+	defer done()
+	return a.subscription.Publish(input, digest)
+}
+
+func (a *App) RollbackSubscription() (subscription.State, error) {
+	done, err := a.begin()
+	if err != nil {
+		return subscription.State{}, err
+	}
+	defer done()
+	return a.subscription.Rollback()
+}
+
 func (a *App) SaveDraft(d draft.Draft) (draft.Draft, error) {
 	done, err := a.begin()
 	if err != nil {
@@ -478,6 +503,7 @@ func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
+	defer app.subscription.Close()
 	return wails.Run(&options.App{
 		Title: "CF Workers Workbench - R05.2 preview",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,

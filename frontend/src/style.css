@@ -145,6 +145,13 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 }
 .source-editor { display: block; width: 100%; min-height: 240px; margin-top: 5px; resize: vertical; tab-size: 2; }
 .response-body { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subscription-editor { min-height: 124px; }
+.subscription-diff { display: flex; flex-wrap: wrap; gap: 12px; }
+.subscription-diff > div { flex: 1 1 220px; min-width: 0; }
+.subscription-diff h3 { margin: 5px 0; }
+.subscription-changes { margin: 6px 0 12px; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
+.subscription-changes li { padding: 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.subscription-changes span { display: block; color: var(--muted); }
 .confirm-label { display: flex; gap: 8px; align-items: flex-start; font-weight: 450; }
 .confirm-label input { display: inline-block; min-height: auto; width: auto; margin: 4px 0 0; flex: none; accent-color: var(--accent); }
 

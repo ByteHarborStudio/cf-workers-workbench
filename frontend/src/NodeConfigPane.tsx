@@ -8,13 +8,14 @@ type Props = {
   onKeyChange: (value: string) => void;
   onCopyKey: () => void;
   onCopyLink: (protocol: Protocol) => void;
+  onAddToSubscription?: (protocol: Protocol) => void;
   onSaveClash: () => void;
   onSaveSingBox: (protocol: Protocol) => void;
   blockedReason: string;
   busy: boolean;
 };
 
-export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink,onSaveClash,onSaveSingBox,blockedReason,busy}:Props) {
+export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink,onAddToSubscription,onSaveClash,onSaveSingBox,blockedReason,busy}:Props) {
   const [client,setClient]=useState<Client>('v2rayn');
   const [protocol,setProtocol]=useState<Protocol>('vless');
   const hasKey=!!nodeKey.trim();
@@ -35,6 +36,7 @@ export default function NodeConfigPane({nodeKey,onKeyChange,onCopyKey,onCopyLink
     <label>节点 UUID<input type="password" autoComplete="off" value={nodeKey} disabled={busy} onChange={e=>onKeyChange(e.target.value)} /></label>
     <div className="actions">
       {client==='v2rayn'&&<button disabled={!canExport} onClick={()=>onCopyLink(protocol)}>复制链接</button>}
+      {client==='v2rayn'&&onAddToSubscription&&<button className="secondary-button" disabled={!canExport} onClick={()=>onAddToSubscription(protocol)}>加入订阅草稿</button>}
       {client==='mihomo'&&<button disabled={!canExport} onClick={onSaveClash}>保存 YAML</button>}
       {client==='sing-box'&&<button disabled={!canExport} onClick={()=>onSaveSingBox(protocol)}>保存 JSON</button>}
       <button className="secondary-button" disabled={busy||!hasKey} onClick={onCopyKey}>复制 UUID</button>

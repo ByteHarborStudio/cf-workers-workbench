@@ -17,9 +17,9 @@ type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;Sav
 function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).go?.main?.App;if(!a)throw new Error('桌面后端尚未就绪');return a}
 function fresh():Draft{return {id:'',name:'hello-worker',source:"export default {\n  async fetch(request) {\n    return new Response('Hello from Workers!', {\n      headers: { 'Content-Type': 'text/plain; charset=utf-8' },\n    });\n  },\n};\n",compatibility_date:new Date().toISOString().slice(0,10),revision:0,sha256:'',updated:''}}
 
-type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean};
+type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean;onAddToSubscription?:(link:string)=>void};
 
-export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy}:Props){
+export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy,onAddToSubscription}:Props){
 const [draft,setDraft]=useState<Draft>(fresh),[list,setList]=useState<Summary[]>([]),[chosen,setChosen]=useState(''),[dirty,setDirty]=useState(false),[message,setMessage]=useState('新建或打开本地 Worker 草稿。'),[runtimePath,setRuntimePath]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plan,setPlan]=useState<Plan|null>(null);
 const accountRef=useRef(accountId);accountRef.current=accountId;
 const editable=!busy,saved=!!draft.id&&!dirty;
@@ -62,6 +62,10 @@ const publishPane=<PublishPane draftId={draft.id} revision={draft.revision} save
       if(!await desktopRuntime()?.ClipboardSetText(link))throw new Error('无法写入剪贴板');
       setMessage(`已复制 ${protocol==='vless'?'VLESS':'Trojan'} 链接，可导入 v2rayN。`);
     })}
+    onAddToSubscription={onAddToSubscription && (protocol=>run(async()=>{
+      onAddToSubscription(await backend().ExportNodeLink(draft.id,draft.revision,nodeKey,protocol));
+      setMessage('节点链接已加入草稿。打开左侧“节点订阅”可预览并发布。');
+    }))}
     onSaveClash={()=>run(async()=>{
       if(await backend().SaveClashConfig(draft.id,draft.revision,nodeKey))setMessage('已保存 Clash Meta / Mihomo YAML。');
     })}
