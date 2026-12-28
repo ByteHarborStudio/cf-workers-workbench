@@ -165,7 +165,7 @@ const tools=<>
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
 </>;
-return <>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
+return <div key={nodeMode?draft.id||'node-empty':'local-drafts'}>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
 {nodeMode&&<p>{draft.id?`当前草稿 · ${draft.name} · 第 ${draft.revision} 版`:'打开已保存的节点，或新建节点开始部署。'}</p>}</div>
 }
 {(!nodeMode||!isNode)&&draftToolbar}
@@ -174,5 +174,5 @@ return <>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'节�
   <section><h2>Worker 源码与兼容日期</h2>{editor}</section>
   {tools}
 </details></>:<>{tools}{renderPublishPane()}{messageBox}</>}
-</>;
+</div>;
 }
