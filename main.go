@@ -572,11 +572,11 @@ func run() error {
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
 	defer app.subscription.Close()
 	return wails.Run(&options.App{
-		Title: "CF Workers Workbench - R05.2 preview",
+		Title: "Workers 工作台 - R05.2 B 版浅色预览",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
-		BackgroundColour: &options.RGBA{R: 17, G: 23, B: 33, A: 255},
+		BackgroundColour: &options.RGBA{R: 244, G: 247, B: 250, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
-		Windows:          &windows.Options{Theme: windows.Dark, WebviewUserDataPath: filepath.Join(data, "webview")},
+		Windows:          &windows.Options{Theme: windows.Light, WebviewUserDataPath: filepath.Join(data, "webview")},
 		OnStartup: func(ui context.Context) {
 			app.ui = ui
 			app.service.SetExpirationHandler(func(revision uint64) { runtime.EventsEmit(ui, "workbench:auth-expired", revision) })
