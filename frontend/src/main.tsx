@@ -74,6 +74,14 @@ async function refreshKV(){const r=await invoke<{items:KV[];complete:boolean}>('
 async function refreshEvents(){setEvents([]);setPublishEvents([]);setEvents(await invoke<Event[]>('list_events'));setPublishEvents(await invoke<PublishEvent[]>('list_publish_events'));setMessage('本地日志已读取。');}
 function navigate(id:Page){if(gate.busy)return;if(id!=='account')setReturnToNode(false);setPage(id);if(id==='projects')void run(refreshWorkers);else if(id==='resources')void run(refreshKV);else if(id==='activity')void run(refreshEvents);else if(id==='local')setMessage('本地运行检查无需连接 Cloudflare。');}
 function openNodeAccount(){if(gate.busy)return;setReturnToNode(true);navigate('account');}
+function pageButton({id,label,requiresAccount}:typeof navigation[number]){
+  return <button aria-current={page===id?'page':undefined} className={page===id?'active':''} key={id}
+    disabled={busy||!!requiresAccount&&!session.account} onClick={e=>{
+      const menu=e.currentTarget.closest('details');
+      if(menu)menu.open=false;
+      navigate(id);
+    }}>{label}</button>;
+}
 function addToSubscription(links:string[]){
   setSubscriptionInput(input=>{
     const existing=new Set(input.split('\n').map(row=>row.trim()));
@@ -84,8 +92,17 @@ function addToSubscription(links:string[]){
 }
 return <><header className="app-header">
   <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div><strong>Workers 工作台</strong><small className="sub">Cloudflare · R05.2 预览版</small></div></div>
-  <div className="account-pill" data-connected={!!session.account}><span className="account-dot" aria-hidden="true"/>{session.account?.name??'未连接账户'}</div>
-</header><div className="shell"><aside className="sidebar" aria-label="工作台导航">{navigation.map(({id,label,requiresAccount})=><button aria-current={page===id?'page':undefined} className={page===id?'active':''} key={id} disabled={busy||!!requiresAccount&&!session.account} onClick={()=>navigate(id)}>{label}</button>)}</aside><main>
+  <div className="header-tools">
+    <div className="account-pill" data-connected={!!session.account}><span className="account-dot" aria-hidden="true"/>{session.account?.name??'未连接账户'}</div>
+    <aside className="sidebar" aria-label="工作台导航">
+      {navigation.filter(item=>item.id==='nodes'||item.id==='account').map(pageButton)}
+      <details className="utility-menu">
+        <summary>工具</summary>
+        <div className="utility-items">{navigation.filter(item=>item.id!=='nodes'&&item.id!=='account').map(pageButton)}</div>
+      </details>
+    </aside>
+  </div>
+</header><div className="shell"><main>
 <div hidden={page!=='nodes'}><DraftWorkspace nodeMode active={page==='nodes'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy} onAddToSubscription={addToSubscription} openSubscriptions={()=>navigate('subscriptions')}/></div>
 <div hidden={page!=='subscriptions'}><SubscriptionWorkspace input={subscriptionInput} onInput={setSubscriptionInput} gate={gate} busy={busy}/></div>
 <div hidden={page!=='drafts'}><DraftWorkspace active={page==='drafts'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy}/></div>

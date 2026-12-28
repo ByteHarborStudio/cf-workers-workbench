@@ -55,8 +55,8 @@ const editor=<>
   <small>{draft.id?`本地版本 ${draft.revision}${dirty?' · 有未保存修改':''}`:'新草稿 · 尚未保存'}。源码保存在本机，不要将 API Token 或生产密钥写进源码。</small>
 </>;
 const messageBox=<p role="status" className="status">{busy?'处理中…':message}</p>;
-const publishPane=<PublishPane key={draft.id} draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
-  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,openSubscriptions,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
+function renderPublishPane(){return <PublishPane key={draft.id} draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
+  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,openSubscriptions,toolbar:nodeMode?draftToolbar:undefined,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
     onCopyKey={()=>run(async()=>{
       if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
       setMessage('已复制节点 UUID。');
@@ -84,7 +84,7 @@ const publishPane=<PublishPane key={draft.id} draftId={draft.id} revision={draft
       const saved=await (target?backend().SaveDomainNodeConfig(draft.id,draft.revision,nodeKey,'sing-box-'+protocol,target):backend().SaveSingBoxConfig(draft.id,draft.revision,nodeKey,protocol));
       if(saved)setMessage(`已保存 sing-box ${protocol==='vless'?'VLESS':'Trojan'} JSON。`);
     })}
-  />}:undefined} />;
+  />}:undefined} />;}
 const draftToolbar=
 <section className={nodeMode?'workspace-picker':undefined}><div className="actions draft-toolbar">
   <select aria-label={nodeMode?'打开节点草稿':'打开本地草稿'} value={chosen} disabled={busy||dirty} onChange={e=>setChosen(e.target.value)}>
@@ -116,13 +116,14 @@ const tools=<>
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
 </>;
-return <><div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
+return <>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
 {nodeMode&&<p>{draft.id?`当前草稿 · ${draft.name} · 第 ${draft.revision} 版`:'打开已保存的节点，或新建节点开始部署。'}</p>}</div>
-{draftToolbar}
-{nodeMode&&!draft.id?<>{!accountId&&<section className="node-empty"><h2>连接 Cloudflare 账户</h2><p>连接后可以生成部署计划、查看公网入口和导出配置。</p><button className="secondary-button" disabled={busy} onClick={openAccount}>前往账号授权</button></section>}{busy&&messageBox}</>:isNode?<>{publishPane}{messageBox}<details key={draft.id} className="node-advanced">
+}
+{(!nodeMode||!isNode)&&draftToolbar}
+{nodeMode&&!draft.id?<>{!accountId&&<section className="node-empty"><h2>连接 Cloudflare 账户</h2><p>连接后可以生成部署计划、查看公网入口和导出配置。</p><button className="secondary-button" disabled={busy} onClick={openAccount}>前往账号授权</button></section>}{busy&&messageBox}</>:isNode?<>{renderPublishPane()}{messageBox}<details key={draft.id} className="node-advanced">
   <summary>高级工具 · 源码、本地预览与部署预检{dirty?' · 有未保存修改':''}</summary>
   <section><h2>Worker 源码与兼容日期</h2>{editor}</section>
   {tools}
-</details></>:<>{tools}{publishPane}{messageBox}</>}
+</details></>:<>{tools}{renderPublishPane()}{messageBox}</>}
 </>;
 }

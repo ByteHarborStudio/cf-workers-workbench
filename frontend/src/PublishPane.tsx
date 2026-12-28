@@ -21,7 +21,7 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;openSubscriptions?:()=>void;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
+type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;openSubscriptions?:()=>void;toolbar?:ReactNode;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
 type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeWorkflow?:NodeWorkflow};
 const modules=[
  {id:'deployment',label:'节点部署'},
@@ -110,13 +110,13 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  {running.current&&busy&&<p role="status">正在处理 Cloudflare 请求…</p>}{message&&<p className="status" role="status">{message}</p>}
  </>;
  if(!nodeWorkflow)return <section><h2>隔离云端发布（实验性）</h2>{deployment}{endpointPanel}{feedback}</section>;
- return <section className="node-workflow" aria-labelledby="node-workflow-title">
-   <h2 id="node-workflow-title">节点流程</h2>
+ return <section className="node-workflow" aria-label="节点工作区">
    <nav className="node-modules" aria-label="节点操作模块">
      {modules.map(({id,label})=><button key={id} className="secondary-button" aria-current={module===id?'page':undefined}
        aria-controls={`node-module-${id}`} disabled={busy} onClick={()=>setModule(id)}>{label}</button>)}
      {nodeWorkflow.openSubscriptions&&<button className="secondary-button" disabled={busy} onClick={nodeWorkflow.openSubscriptions}>节点订阅</button>}
    </nav>
+   {nodeWorkflow.toolbar}
    <dl className="workflow-status">
      <div><dt>活动部署</dt><dd data-state={nodePublished?'good':'neutral'}>{nodePublished?'已核对当前版本':'待核对'}</dd></div>
      <div><dt>公网地址</dt><dd data-state={customTarget||endpoint?.enabled?'good':'neutral'}>{customTarget?.hostname??(endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查')}</dd></div>
@@ -124,7 +124,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
      <div><dt>客户端配置</dt><dd data-state={exportBlockedReason?'neutral':'ready'}>{exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
    </dl>
    <div className="node-module" id="node-module-deployment" hidden={module!=='deployment'}>
-       <h3>节点部署</h3>
+       <h1>节点部署</h1>
        <div className="node-account">
          <p>{accountId?`目标账户 · ${nodeWorkflow.accountName||accountId}`:'验证 API Token 并选择要部署节点的账户。'}</p>
          <button className={accountId?'secondary-button':undefined} disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
@@ -136,7 +136,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        </div>}
    </div>
    <div className="node-module" id="node-module-address" hidden={module!=='address'}>
-       <h3>域名接入</h3>
+       <h1>域名接入</h1>
        {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
        {nodePublished&&<CustomDomainPane key={domainKey} id={draftId} revision={revision} gate={gate} busy={busy}
          selected={customTarget} onSelect={target=>setDomainChoice(target?{key:domainKey,target}:undefined)}/>}
@@ -147,17 +147,17 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        </div>
    </div>
    <div className="node-module" id="node-module-lines" hidden={module!=='lines'}>
-       <h3>IP 优选</h3>
-       {addressReady?<><p>检测 DNS 返回的公网 IP，按握手通过情况和耗时排列。</p>
+       <h1>IP 优选</h1>
+       {addressReady?<>
          <NodeLineCheck key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}
-           draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget}/>
+           draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget} address={customTarget?.hostname??endpoint?.url??''}/>
          <div className="actions"><button className="secondary-button" disabled={busy} onClick={()=>setModule('export')}>进入批量节点</button></div>
        </>:<><p>{exportBlockedReason}</p>
          <button className="secondary-button" disabled={busy} onClick={()=>setModule(nodePublished?'address':'deployment')}>{nodePublished?'前往域名接入':'前往节点部署'}</button>
        </>}
    </div>
    <div className="node-module" id="node-module-export" hidden={module!=='export'}>
-       <h3>批量节点</h3>
+       <h1>批量节点</h1>
        {addressReady&&<p>配置地址 · {customTarget?.hostname??endpoint?.url}</p>}
        {nodeWorkflow.clientConfig(exportBlockedReason, customTarget)}
        {!addressReady&&<div className="actions">

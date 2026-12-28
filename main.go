@@ -574,8 +574,9 @@ func run() error {
 	return wails.Run(&options.App{
 		Title: "CF Workers Workbench - R05.2 preview",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
-		AssetServer: &assetserver.Options{Assets: assets},
-		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(data, "webview")},
+		BackgroundColour: &options.RGBA{R: 17, G: 23, B: 33, A: 255},
+		AssetServer:      &assetserver.Options{Assets: assets},
+		Windows:          &windows.Options{Theme: windows.Dark, WebviewUserDataPath: filepath.Join(data, "webview")},
 		OnStartup: func(ui context.Context) {
 			app.ui = ui
 			app.service.SetExpirationHandler(func(revision uint64) { runtime.EventsEmit(ui, "workbench:auth-expired", revision) })
