@@ -56,7 +56,11 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{"PRAGMA busy_timeout=3000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, compatibility_date TEXT NOT NULL, revision INTEGER NOT NULL, sha256 TEXT NOT NULL, updated TEXT NOT NULL)"} {
+	for _, q := range []string{
+		"PRAGMA busy_timeout=3000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL",
+		"CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, compatibility_date TEXT NOT NULL, revision INTEGER NOT NULL, sha256 TEXT NOT NULL, updated TEXT NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS removed_node_drafts(id TEXT PRIMARY KEY)",
+	} {
 		if _, err = db.Exec(q); err != nil {
 			db.Close()
 			return nil, err
@@ -79,7 +83,19 @@ func Validate(name, source, date string) error {
 	return nil
 }
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,name,compatibility_date,revision,sha256,updated,instr(source,?)=1 FROM drafts ORDER BY updated DESC,id LIMIT 500", nodeSourcePrefix)
+	return s.list(ctx, false)
+}
+
+func (s *Store) ListRemovedNodes(ctx context.Context) ([]Summary, error) {
+	return s.list(ctx, true)
+}
+
+func (s *Store) list(ctx context.Context, removed bool) ([]Summary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT d.id,d.name,d.compatibility_date,d.revision,d.sha256,d.updated,instr(d.source,?)=1
+		FROM drafts d LEFT JOIN removed_node_drafts r ON r.id=d.id
+		WHERE (r.id IS NOT NULL)=?
+		ORDER BY d.updated DESC,d.id LIMIT 500`, nodeSourcePrefix, removed)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +115,8 @@ func (s *Store) Get(ctx context.Context, id string) (Draft, error) {
 	if !idPattern.MatchString(id) {
 		return d, errors.New("无效草稿 ID")
 	}
-	err := s.db.QueryRowContext(ctx, "SELECT id,name,source,compatibility_date,revision,sha256,updated FROM drafts WHERE id=?", id).Scan(&d.ID, &d.Name, &d.Source, &d.CompatibilityDate, &d.Revision, &d.SHA256, &d.Updated)
+	err := s.db.QueryRowContext(ctx, `SELECT id,name,source,compatibility_date,revision,sha256,updated
+		FROM drafts WHERE id=? AND NOT EXISTS (SELECT 1 FROM removed_node_drafts r WHERE r.id=drafts.id)`, id).Scan(&d.ID, &d.Name, &d.Source, &d.CompatibilityDate, &d.Revision, &d.SHA256, &d.Updated)
 	if err == sql.ErrNoRows {
 		return d, errors.New("未找到本地草稿")
 	}
@@ -147,7 +164,8 @@ func (s *Store) Save(ctx context.Context, id string, revision int64, name, sourc
 	if !idPattern.MatchString(id) || revision < 1 {
 		return Draft{}, errors.New("无效草稿版本")
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE drafts SET name=?,source=?,compatibility_date=?,sha256=?,updated=?,revision=revision+1 WHERE id=? AND revision=?", name, source, date, digest, now, id, revision)
+	res, err := s.db.ExecContext(ctx, `UPDATE drafts SET name=?,source=?,compatibility_date=?,sha256=?,updated=?,revision=revision+1
+		WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM removed_node_drafts r WHERE r.id=drafts.id)`, name, source, date, digest, now, id, revision)
 	if err != nil {
 		return Draft{}, err
 	}

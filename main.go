@@ -572,7 +572,7 @@ func run() error {
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
 	defer app.subscription.Close()
 	return wails.Run(&options.App{
-		Title: "Workers 工作台 - R05.2 B 版浅色预览",
+		Title: "Workers 工作台 - R05.2 B 版浅色 · 节点管理",
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		BackgroundColour: &options.RGBA{R: 244, G: 247, B: 250, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},

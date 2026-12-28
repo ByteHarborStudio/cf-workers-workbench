@@ -111,6 +111,31 @@ func (s *Store) Load(ctx context.Context, account, draft string) (State, error) 
 	}
 	return st, nil
 }
+
+// LocalWorkers lists saved Worker names for the selected account.
+func (s *Store) LocalWorkers(ctx context.Context, account string) (map[string]string, error) {
+	if !accountRE.MatchString(account) {
+		return nil, errors.New("invalid release account")
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT draft,body FROM release_state WHERE account=?", account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	workers := make(map[string]string)
+	for rows.Next() {
+		var id string
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return nil, err
+		}
+		var state State
+		if json.Unmarshal(body, &state) == nil && state.Account == account && state.DraftID == id && workerRE.MatchString(state.Worker) {
+			workers[id] = state.Worker
+		}
+	}
+	return workers, rows.Err()
+}
 func (s *Store) save(ctx context.Context, st State, event string) error {
 	if !accountRE.MatchString(st.Account) || !draftRE.MatchString(st.DraftID) {
 		return errors.New("invalid release scope")

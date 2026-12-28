@@ -150,6 +150,12 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 .draft-toolbar select { min-width: 0; flex: 1 1 160px; margin: 0; }
 .workspace-picker { padding: 12px; }
 .workspace-picker .draft-toolbar { margin: 0; }
+.draft-toolbar .remove-node { color: var(--bad); }
+.node-removal { border-color: #e4bec0; }
+button.confirm-removal:not(.secondary-button):not(.sidebar button) { background: #9c3539; border-color: #9c3539; color: #fff; }
+button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:disabled) { background: #80282c; border-color: #80282c; }
+.removed-nodes { margin-top: 10px; color: var(--muted); }
+.removed-nodes summary { cursor: pointer; width: fit-content; }
 .draft-fields { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 14px; }
 .source-editor, .response-body {
   font: 13px/1.5 Consolas, 'SFMono-Regular', Menlo, monospace;
