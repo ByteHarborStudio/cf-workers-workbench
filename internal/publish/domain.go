@@ -31,12 +31,15 @@ type workerDomain struct {
 	Hostname    string `json:"hostname"`
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
-	Enabled     bool   `json:"enabled"`
+	Enabled     *bool  `json:"enabled"`
+}
+
+func canonicalDNSName(value string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
 }
 
 func (target DomainTarget) validate() (DomainTarget, error) {
-	canonical := func(value string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), ".")) }
-	target.Zone, target.Hostname = canonical(target.Zone), canonical(target.Hostname)
+	target.Zone, target.Hostname = canonicalDNSName(target.Zone), canonicalDNSName(target.Hostname)
 	if !validDNSName(target.Zone) || !validDNSName(target.Hostname) ||
 		!strings.HasSuffix(target.Hostname, "."+target.Zone) ||
 		target.Zone == "workers.dev" || strings.HasSuffix(target.Zone, ".workers.dev") {
@@ -131,11 +134,16 @@ func (c *Cloud) findDomain(ctx context.Context, hostname string) (*workerDomain,
 	}
 	var found *workerDomain
 	for _, domain := range domains {
-		if domain.Hostname == hostname {
-			if found != nil || !accountRE.MatchString(domain.ID) {
-				return nil, errors.New("Cloudflare 域名记录无法唯一确认")
-			}
+		domain.Hostname = canonicalDNSName(domain.Hostname)
+		domain.ZoneName = canonicalDNSName(domain.ZoneName)
+		if domain.Hostname != hostname {
+			continue
+		}
+		if found == nil {
+			// Domain IDs are opaque strings and are never used as account IDs.
 			found = &domain
+		} else if !found.sameBinding(domain) {
+			return nil, errors.New("Cloudflare 返回了多条不同的同名域名绑定记录")
 		}
 	}
 	return found, nil
@@ -153,9 +161,21 @@ func domainList[T any](res envelope) ([]T, error) {
 
 func (c *Cloud) domainsPath() string { return "/accounts/" + c.account + "/workers/domains" }
 
+func (domain workerDomain) enabled() bool {
+	// Cloudflare documents true as the default for enabled.
+	return domain.Enabled == nil || *domain.Enabled
+}
+
+func (domain workerDomain) sameBinding(other workerDomain) bool {
+	return domain.ID != "" && domain.ID == other.ID &&
+		domain.ZoneID == other.ZoneID && domain.ZoneName == other.ZoneName &&
+		domain.Hostname == other.Hostname && domain.Service == other.Service &&
+		domain.Environment == other.Environment && domain.enabled() == other.enabled()
+}
+
 func (domain workerDomain) matches(check DomainCheck) bool {
-	return domain.Hostname == check.Hostname && domain.ZoneName == check.Zone &&
-		domain.ZoneID == check.ZoneID && domain.Service == check.Worker && domain.Enabled &&
+	return domain.Hostname == check.Hostname && (domain.ZoneName == "" || domain.ZoneName == check.Zone) &&
+		domain.ZoneID == check.ZoneID && domain.Service == check.Worker && domain.enabled() &&
 		(domain.Environment == "" || domain.Environment == "production")
 }
 
@@ -180,6 +200,9 @@ func (c *Cloud) AttachDomain(ctx context.Context, check DomainCheck) (DomainChec
 	}
 	if writeErr != nil {
 		return DomainCheck{}, fmt.Errorf("本次绑定未核对成功。请先重新预检。%w", writeErr)
+	}
+	if readErr != nil {
+		return DomainCheck{}, fmt.Errorf("Cloudflare 已接收绑定请求，请重新预检核对结果。%w", readErr)
 	}
 	return DomainCheck{}, errors.New("Cloudflare 已接收绑定请求，请重新预检核对结果")
 }

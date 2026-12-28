@@ -11,7 +11,7 @@ import (
 func TestCustomDomainChecksConflictsAndConfirmsWrite(t *testing.T) {
 	const worker = "workbench-test-0123456789abcdef01234567"
 	zoneID := strings.Repeat("c", 32)
-	domainID := strings.Repeat("d", 32)
+	const domainID = "dbe10b4b-c17c-4953-b7ea-db600e1787fd"
 	const zone = "example.com"
 	target := DomainTarget{Zone: "EXAMPLE.COM.", Hostname: "test.example.com"}
 	var domains []workerDomain
@@ -61,7 +61,7 @@ func TestCustomDomainChecksConflictsAndConfirmsWrite(t *testing.T) {
 					body["override_existing_origin"] != nil || body["override_existing_dns_record"] != nil {
 					t.Fatal("incorrect or overriding custom domain write")
 				}
-				domains = []workerDomain{{ID: domainID, ZoneID: zoneID, ZoneName: zone, Hostname: target.Hostname, Service: worker, Enabled: true}}
+				domains = []workerDomain{{ID: domainID, ZoneID: zoneID, Hostname: "TEST.EXAMPLE.COM.", Service: worker}}
 				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{"success":false}`))}, nil
 			}
 		}
@@ -78,7 +78,7 @@ func TestCustomDomainChecksConflictsAndConfirmsWrite(t *testing.T) {
 		t.Fatal("accepted a conflicting DNS record")
 	}
 	dnsExists = false
-	domains = []workerDomain{{ID: domainID, ZoneID: zoneID, ZoneName: zone, Hostname: target.Hostname, Service: "other-worker", Enabled: true}}
+	domains = []workerDomain{{ID: domainID, ZoneID: zoneID, ZoneName: zone, Hostname: target.Hostname, Service: "other-worker"}}
 	occupied, err := client.InspectDomain(ctx, target, worker)
 	if err != nil || occupied.Status != "occupied" || writes != 0 {
 		t.Fatal("a different worker's binding must block the write")
@@ -91,6 +91,22 @@ func TestCustomDomainChecksConflictsAndConfirmsWrite(t *testing.T) {
 	bound, err := client.AttachDomain(ctx, ready)
 	if err != nil || bound.Status != "bound" || bound.URL != "https://"+target.Hostname || writes != 1 {
 		t.Fatalf("expected a single write with read-only recovery: %v, %v", bound, err)
+	}
+	domains = append(domains, domains[0])
+	reused, err := client.InspectDomain(ctx, target, worker)
+	if err != nil || reused.Status != "bound" || writes != 1 {
+		t.Fatalf("re-check should recognize the same binding without another write: %v, %v", reused, err)
+	}
+	domains[1].Service = "other-worker"
+	if _, err := client.InspectDomain(ctx, target, worker); err == nil || writes != 1 {
+		t.Fatal("accepted inconsistent bindings for one hostname")
+	}
+	domains = domains[:1]
+	disabled := false
+	domains[0].Enabled = &disabled
+	inactive, err := client.InspectDomain(ctx, target, worker)
+	if err != nil || inactive.Status != "occupied" || writes != 1 {
+		t.Fatalf("explicitly disabled bindings must stay blocked: %v, %v", inactive, err)
 	}
 }
 
