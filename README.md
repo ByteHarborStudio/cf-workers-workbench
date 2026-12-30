@@ -2,7 +2,7 @@
 
 面向个人 Cloudflare 账户的桌面工作台。用可视化界面部署 Pages 或 Workers 节点，实测线路，再把通过的线路发布成可跨设备刷新的订阅。
 
-[下载最新版](https://github.com/webhuage-debug/cf-workers-workbench/releases/latest) · [反馈问题](https://github.com/webhuage-debug/cf-workers-workbench/issues)
+[下载最新版](https://github.com/ByteHarborStudio/cf-workers-workbench/releases/latest) · [反馈问题](https://github.com/ByteHarborStudio/cf-workers-workbench/issues)
 
 ![云线匣的三栏节点工作区，使用演示账户和演示数据](docs/images/node-workspace-yunxianxia.png)
 

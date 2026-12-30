@@ -12,6 +12,7 @@ import RecheckWorkspace from './RecheckWorkspace';
 import LiveNodeTest, {useLiveNodeTest} from './LiveNodeTest';
 import PagesWorkspace from './PagesWorkspace';
 import {isSettingsPage, PreferenceLinks, SettingsMenu, SoftwareUpdate} from './SettingsWorkspace';
+import {version} from '../package.json';
 type GoApp = {
 Connect(token:string):Promise<unknown>; Disconnect():Promise<void>;
 SelectAccount(id:string):Promise<unknown>; ListWorkers():Promise<unknown>;
@@ -142,6 +143,7 @@ return <div className="desktop-shell">
   {primaryNavigation.map(pageButton)}
   <button className={settingsPage?'active rail-settings':'rail-settings'} aria-current={settingsPage?'page':undefined}
     disabled={busy} onClick={()=>navigate('account')}>设置</button>
+  <small className="rail-version">v{version}</small>
 </nav>
 <header className="desktop-header">
   <button type="button" className="secondary-button account-pill" data-connected={!!session.account} disabled={busy}

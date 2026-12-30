@@ -117,6 +117,7 @@ small { font-size: 12px; }
 .desktop-rail button.active { background: var(--accent); color: var(--accent-ink); }
 .desktop-rail button.active:hover:not(:disabled) { background: var(--accent-hover); }
 .rail-settings { margin-top: auto; }
+.rail-version { padding: 0 13px; }
 .desktop-header {
   min-height: 60px;
   display: flex;
@@ -196,6 +197,7 @@ small { font-size: 12px; }
   .desktop-rail .app-brand { margin: 0 6px 0 0; }
   .desktop-rail button { padding-inline: 8px; }
   .rail-settings { margin-top: 0; margin-left: auto; }
+  .rail-version { display: none; }
   .desktop-workspace[data-index="true"] { grid-template-columns: minmax(0, 1fr); }
   .workspace-index { border-right: 0; border-bottom: 1px solid var(--line); padding-block: 9px; }
   .desktop-header { min-height: 0; }

@@ -7,6 +7,7 @@ type UpdateAPI = {
   CheckSoftwareUpdate(): Promise<Release>;
   DownloadSoftwareUpdate(version: string): Promise<string>;
   OpenSoftwareReleases(): Promise<void>;
+  OpenSoftwareUpdateFolder(): Promise<void>;
 };
 
 const tabs: {id: SettingsPage; label: string}[] = [
@@ -98,6 +99,7 @@ export function SoftwareUpdate({busy, run}: {
         <strong>更新包已下载并校验</strong>
         <p>{download}</p>
         <p>退出云线匣后，解压更新包并启动新版程序。使用便携模式时先保留原程序目录里的数据文件夹。</p>
+        <button className="secondary-button" disabled={busy} onClick={() => operate(api => api.OpenSoftwareUpdateFolder())}>打开下载目录</button>
       </div>}
       {message && <p className="status" role="alert">{message}</p>}
     </section>

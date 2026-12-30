@@ -50,6 +50,7 @@ type App struct {
 	liveTest     *liveNodeTest
 	pages        pagesWorkflow
 	provision    subscriptionProvision
+	updatePath   string
 }
 
 // The UI shares a single interaction gate; enforce the same invariant here

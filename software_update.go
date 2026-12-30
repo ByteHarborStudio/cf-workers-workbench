@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
@@ -21,8 +22,8 @@ import (
 )
 
 const (
-	releasePage     = "https://github.com/webhuage-debug/cf-workers-workbench/releases"
-	releaseAPI      = "https://api.github.com/repos/webhuage-debug/cf-workers-workbench/releases/latest"
+	releasePage     = "https://github.com/ByteHarborStudio/cf-workers-workbench/releases"
+	releaseAPI      = "https://api.github.com/repos/ByteHarborStudio/cf-workers-workbench/releases/latest"
 	maxPackageBytes = 128 << 20
 )
 
@@ -172,7 +173,32 @@ func (a *App) DownloadSoftwareUpdate(version string) (string, error) {
 	if err := downloadRelease(a.appContext(), release, destination); err != nil {
 		return "", err
 	}
+	a.updatePath = destination
 	return destination, nil
+}
+
+func (a *App) OpenSoftwareUpdateFolder() error {
+	releaseOperation, err := a.begin()
+	if err != nil {
+		return err
+	}
+	defer releaseOperation()
+	if !filepath.IsAbs(a.updatePath) {
+		return fmt.Errorf("请先下载更新包")
+	}
+	opener := "xdg-open"
+	switch goruntime.GOOS {
+	case "windows":
+		opener = "explorer.exe"
+	case "darwin":
+		opener = "open"
+	}
+	command := exec.Command(opener, filepath.Dir(a.updatePath))
+	if err := command.Start(); err != nil {
+		return fmt.Errorf("无法打开下载目录，请使用下方显示的文件位置")
+	}
+	go func() { _ = command.Wait() }()
+	return nil
 }
 
 func downloadRelease(ctx context.Context, release SoftwareRelease, destination string) error {
