@@ -141,6 +141,13 @@ input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-
 .status { padding: 8px 11px; border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; background: var(--soft); }
 .item { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .item div:first-child { flex: 1; min-width: 0; }
+.activity-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.activity-toolbar label { margin: 0; }
+.activity-toolbar label:has(input) { flex: 1 1 240px; }
+.activity-toolbar label:has(select) { min-width: 120px; }
+.activity-list { margin: 0; padding: 0; list-style: none; }
+.activity-list > li:last-child { border-bottom: 0; }
+.activity-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .result { margin-top: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
 .result h2 { margin: 0 0 8px; }
 .details { display: grid; grid-template-columns: 106px minmax(0, 1fr); gap: 7px 12px; margin: 11px 0; }
@@ -177,6 +184,9 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .subscription-address { display: flex; align-items: end; flex-wrap: wrap; column-gap: 8px; }
 .subscription-address label { flex: 1 1 280px; min-width: 0; }
 .subscription-address button { margin-bottom: 8px; }
+.recheck-controls { align-items: end; }
+.recheck-interval { min-width: 145px; }
+.recheck-interval label { margin: 0; }
 .confirm-label { display: flex; gap: 8px; align-items: flex-start; font-weight: 450; }
 .confirm-label input { display: inline-block; min-height: auto; width: auto; margin: 4px 0 0; flex: none; accent-color: var(--accent); }
 

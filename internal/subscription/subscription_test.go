@@ -141,8 +141,15 @@ func TestAllFormatsFollowPublicationAndRollback(t *testing.T) {
 		t.Fatal("expected distinct addresses for the translated profiles")
 	}
 	yaml, profile := checkClientProfiles(t, first)
+	for _, client := range []struct{ agent, contentType string }{
+		{"v2rayN/7.22", "text/plain"},
+		{"Mihomo/1.19", "application/yaml"},
+		{"sing-box/1.13", "application/json"},
+	} {
+		checkAutomaticProfile(t, first.AutoURL, client.agent, http.StatusOK, client.contentType)
+	}
 	second := publish(websocketVLESS)
-	if second.MihomoURL != first.MihomoURL || second.SingBoxURL != first.SingBoxURL {
+	if second.AutoURL != first.AutoURL || second.MihomoURL != first.MihomoURL || second.SingBoxURL != first.SingBoxURL {
 		t.Fatal("profile addresses changed during update")
 	}
 	if updated := fetchProfile(t, first.SingBoxURL, "application/json"); strings.Contains(updated, "second.example") {
@@ -169,6 +176,8 @@ func TestAllFormatsFollowPublicationAndRollback(t *testing.T) {
 		t.Fatal("partial translations were offered")
 	}
 	assertPayload(t, partial.URL, websocketVLESS+"\n"+trojan+"\n")
+	checkAutomaticProfile(t, partial.AutoURL, "Clash.Meta/1.18", http.StatusNotFound, "")
+	checkAutomaticProfile(t, partial.AutoURL, "v2rayN/7.22", http.StatusOK, "text/plain")
 	for _, address := range []string{first.MihomoURL, first.SingBoxURL} {
 		client := http.Client{Timeout: 3 * time.Second}
 		response, err := client.Get(address)
@@ -183,6 +192,25 @@ func TestAllFormatsFollowPublicationAndRollback(t *testing.T) {
 	restored, err := service.Rollback()
 	if err != nil || restored.MihomoURL != first.MihomoURL || restored.SingBoxURL != first.SingBoxURL {
 		t.Fatal("rollback did not re-enable the original client addresses")
+	}
+}
+
+func checkAutomaticProfile(t *testing.T, address, agent string, status int, mediaType string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", agent)
+	client := http.Client{Timeout: 3 * time.Second}
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != status || response.Header.Get("Vary") != "User-Agent" ||
+		!strings.HasPrefix(response.Header.Get("Content-Type"), mediaType) {
+		t.Fatalf("%s: unexpected response status or content type", agent)
 	}
 }
 

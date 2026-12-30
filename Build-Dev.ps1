@@ -14,6 +14,8 @@ try {
     npm.cmd run build
     if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
 } finally { Pop-Location }
+node.exe --test subscription-worker/subscription.test.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Cloud subscription Worker tests failed' }
 if (!$Offline) {
     go.exe mod download
     if ($LASTEXITCODE -ne 0) { throw 'Go dependencies failed' }

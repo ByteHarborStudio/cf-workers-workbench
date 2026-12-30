@@ -6,7 +6,38 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
+
+func TestAddNativeProbePreservesExistingNodeLinks(t *testing.T) {
+	id := uuid.MustParse("00112233-4455-4677-8899-aabbccddeeff")
+	old := workerSource(id)
+	updated, err := AddNativeProbe(id.String(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasNativeProbe(old) || !HasNativeProbe(updated) || strings.Contains(updated, id.String()) {
+		t.Fatal("probe upgrade must add the capability without embedding the credential")
+	}
+	again, err := AddNativeProbe(id.String(), updated)
+	if err != nil || again != updated {
+		t.Fatal("upgrading an already updated node changed its source")
+	}
+	for _, protocol := range []string{"vless", "trojan"} {
+		before, err := FormatForVerifiedDomain(protocol, "https://node.example", id.String(), old, "node")
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := FormatForVerifiedDomain(protocol, "https://node.example", id.String(), updated, "node")
+		if err != nil || before != after {
+			t.Fatal("probe update changed an existing link")
+		}
+	}
+	if _, err := AddNativeProbe(uuid.NewString(), old); err == nil {
+		t.Fatal("accepted a key from a different Worker")
+	}
+}
 
 func TestFormatOnlyForMatchingNode(t *testing.T) {
 	key, source, err := New()

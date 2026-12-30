@@ -1,6 +1,8 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {ActionGate} from './actionGate';
+import CloudSubscriptionPane from './CloudSubscriptionPane';
 import {desktopRuntime} from './desktopRuntime';
+import SubscriptionAddresses, {type AddressSet} from './SubscriptionAddresses';
 
 type Node = {label: string; endpoint: string; protocol: string};
 type Preview = {
@@ -12,15 +14,14 @@ type Preview = {
   removed: Node[];
   unsupported_lines: number[];
 };
-type State = {
-  url: string;
-  mihomo_url: string;
-  sing_box_url: string;
+type State = AddressSet & {
   count: number;
   version: number;
   previous_version: number;
 };
 type API = {
+  SubscriptionStatus(): Promise<State>;
+  LoadSubscriptionDraft(version: number): Promise<string>;
   InspectSubscription(input: string): Promise<Preview>;
   PublishSubscription(input: string, digest: string): Promise<State>;
   RollbackSubscription(): Promise<State>;
@@ -45,19 +46,24 @@ function Changes({title, nodes}: {title: string; nodes: Node[]}) {
   </div>;
 }
 
-type Props = {input: string; onInput: (value: string) => void; gate: ActionGate; busy: boolean};
+type Props = {input: string; onInput: (value: string) => void; gate: ActionGate; busy: boolean; active: boolean};
 
-export default function SubscriptionWorkspace({input, onInput, gate, busy}: Props) {
+export default function SubscriptionWorkspace({input, onInput, gate, busy, active}: Props) {
   const [checked, setChecked] = useState<{input: string; preview: Preview} | null>(null);
   const [state, setState] = useState<State | null>(null);
   const [message, setMessage] = useState('');
   const preview = checked?.input === input ? checked.preview : null;
   const unsupported = preview?.unsupported_lines ?? [];
-  const addresses = state ? [
-    {client: 'v2rayN', url: state.url},
-    {client: 'Clash Meta / Mihomo', url: state.mihomo_url},
-    {client: 'sing-box', url: state.sing_box_url},
-  ].filter(item => item.url) : [];
+
+  async function readLocal() {
+    const current = await backend().SubscriptionStatus();
+    setState(current.version ? current : null);
+    setChecked(null);
+  }
+
+  useEffect(() => {
+    if (active) void run(readLocal);
+  }, [active]);
 
   async function run(action: () => Promise<void>) {
     const release = gate.acquire();
@@ -72,10 +78,17 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
     }
   }
 
+  function copyAddress(url: string, client: string) {
+    void run(async () => {
+      if (!await desktopRuntime()?.ClipboardSetText(url)) throw new Error('无法写入剪贴板');
+      setMessage(`已复制 ${client} 订阅地址。`);
+    });
+  }
+
   return <>
     <div className="page-intro">
       <h1>节点订阅</h1>
-      <p>合并多条节点链接，发布后复制对应客户端的本机订阅地址。</p>
+      <p>合并节点链接，保存可回滚的本机版本，并按需发布跨设备订阅。</p>
     </div>
     <section>
       <h2>订阅草稿</h2>
@@ -87,6 +100,10 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
           onInput(e.target.value);
         }} />
       <div className="actions">
+        {state && !input.trim() && <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
+          onInput(await backend().LoadSubscriptionDraft(state.version));
+          setChecked(null);
+        })}>载入当前本机版本到草稿</button>}
         <button disabled={busy || !input.trim()} onClick={() => void run(async () => {
           setChecked(null);
           setChecked({input, preview: await backend().InspectSubscription(input)});
@@ -113,26 +130,24 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy}: Prop
         })}>{unsupported.length ? '仅发布 v2rayN' : '发布到本机'}</button>
       </div>}
     </section>
-    {state && <section>
+    <section>
       <h2>本机订阅</h2>
-      <p>第 {state.version} 版 · {state.count} 条节点</p>
-      {addresses.map(({client, url}) => <div className="subscription-address" key={client}>
-        <label>{client} 订阅地址<input readOnly value={url} /></label>
-        <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
-          if (!await desktopRuntime()?.ClipboardSetText(url)) throw new Error('无法写入剪贴板');
-          setMessage(`已复制 ${client} 订阅地址。`);
-        })}>复制 {client} 地址</button>
-      </div>)}
-      <p><small>订阅地址和版本只在本次运行期间有效。刷新时请保持工作台打开。</small></p>
-      {state.previous_version > 0 && <div className="actions">
-        <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
+      {state && <>
+        <p>第 {state.version} 版 · {state.count} 条节点</p>
+        <SubscriptionAddresses addresses={state} busy={busy} onCopy={copyAddress}/>
+        <p><small>版本会保存在本机。重开工作台后，请复制新生成的本机地址。</small></p>
+      </>}
+      <div className="actions">
+        <button className="secondary-button" disabled={busy} onClick={() => void run(readLocal)}>读取本机状态</button>
+        {state && state.previous_version > 0 && <button className="secondary-button" disabled={busy} onClick={() => void run(async () => {
           const restored = await backend().RollbackSubscription();
           setState(restored);
           setChecked(null);
           setMessage(`已恢复第 ${restored.version} 版。请在客户端刷新订阅。`);
-        })}>恢复第 {state.previous_version} 版</button>
-      </div>}
-    </section>}
-    {message && <p className="status" role="status">{message}</p>}
+        })}>恢复第 {state.previous_version} 版</button>}
+      </div>
+    </section>
+    <CloudSubscriptionPane active={active} busy={busy} localVersion={state?.version ?? 0} run={run} tell={setMessage} onCopy={copyAddress}/>
+    {(busy || message) && <p className="status" role="status">{busy ? '处理中…' : message}</p>}
   </>;
 }

@@ -1,10 +1,15 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ActionGate} from './actionGate';
+import {mergeActivity,type ActivityEntry,type PreflightEvent,type PublishEvent} from './activityLog';
 import {connectionLabels,type ConnectionCheck} from './connection';
 import {desktopRuntime} from './desktopRuntime';
 import {createRoot} from 'react-dom/client';
+import ActivityWorkspace from './ActivityWorkspace';
 import DraftWorkspace from './DraftWorkspace';
 import SubscriptionWorkspace from './SubscriptionWorkspace';
+import RecheckWorkspace from './RecheckWorkspace';
+import LiveNodeTest, {useLiveNodeTest} from './LiveNodeTest';
+import PagesWorkspace from './PagesWorkspace';
 type GoApp = {
 Connect(token:string):Promise<unknown>; Disconnect():Promise<void>;
 SelectAccount(id:string):Promise<unknown>; ListWorkers():Promise<unknown>;
@@ -33,25 +38,26 @@ async function invoke<T=void>(name:string,args:Record<string,string>={}):Promise
 }
 import './style.css';
 type Account={id:string;name:string};type Session={accounts:Account[];account:Account|null;revision:number};type Worker={name:string;modified:string};
-type Version={id:string;created:string;source:string};type KV={id:string;title:string};type Event={id:number;at:string;project:string;kind:string;status:string};
+type Version={id:string;created:string;source:string};type KV={id:string;title:string};
 type Preflight={name:string;exists:boolean;listing_complete:boolean;deployment:{id:string;versions:{id:string;percentage:number|null}[]}|null;versions:Version[];can_deploy:boolean;blockers:string[]};
 type LocalResult={passed:boolean;http_status:number;matched:boolean;duration_ms:number;runtime:string};
-type PublishEvent={id:number;at:string;draft_id:string;event:string};
-const eventLabels:Record<string,string>={plan_created:'生成计划',confirmed:'确认操作',intent_create:'记录创建意图',intent_upload:'记录上传意图',intent_activate:'记录激活意图',upload_ack:'版本上传已确认',activation_ack:'激活应答已收到',active_observed:'控制面部署已核对',workers_dev_enabled:'已启用 workers.dev 地址',uncertain_create:'创建结果待核对',uncertain_upload:'上传结果待核对',uncertain_activate:'激活结果待核对',baseline_conflict:'部署基线冲突',rollback_target_conflict:'回滚目标冲突',upload_observed_cancelled:'查到上传记录，停止激活',create_rejected_absent:'创建被拒绝，已核对资源不存在',stopped_before_write:'写入前停止'};
-type Page='nodes'|'subscriptions'|'account'|'projects'|'resources'|'activity'|'local'|'drafts';
+type Page='nodes'|'pages'|'subscriptions'|'recheck'|'account'|'projects'|'resources'|'activity'|'local'|'drafts';
 const navigation:{id:Page;label:string;requiresAccount?:boolean}[]=[
-  {id:'nodes',label:'节点工作区'}, {id:'subscriptions',label:'节点订阅'}, {id:'account',label:'账号授权'}, {id:'drafts',label:'本地项目'},
+  {id:'nodes',label:'节点工作区'}, {id:'pages',label:'Pages 节点'}, {id:'subscriptions',label:'节点订阅'}, {id:'account',label:'账号授权'}, {id:'drafts',label:'本地项目'},
+  {id:'recheck',label:'线路复测'},
   {id:'projects',label:'云端项目',requiresAccount:true}, {id:'resources',label:'资源管理',requiresAccount:true},
   {id:'activity',label:'任务日志',requiresAccount:true}, {id:'local',label:'本地运行检查'},
 ];
 function App(){
-const [token,setToken]=useState(''),[session,setSession]=useState<Session>({accounts:[],account:null,revision:0}),[workers,setWorkers]=useState<Worker[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('请先使用受限 API Token 连接。'),[complete,setComplete]=useState(true),[page,setPage]=useState<Page>('account'),[target,setTarget]=useState(''),[versions,setVersions]=useState<Version[]>([]),[preflight,setPreflight]=useState<Preflight|null>(null),[kv,setKv]=useState<KV[]>([]),[kvComplete,setKvComplete]=useState(true),[events,setEvents]=useState<Event[]>([]);
+const [token,setToken]=useState(''),[session,setSession]=useState<Session>({accounts:[],account:null,revision:0}),[workers,setWorkers]=useState<Worker[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('请先使用受限 API Token 连接。'),[complete,setComplete]=useState(true),[page,setPage]=useState<Page>('account'),[target,setTarget]=useState(''),[versions,setVersions]=useState<Version[]>([]),[preflight,setPreflight]=useState<Preflight|null>(null),[kv,setKv]=useState<KV[]>([]),[kvComplete,setKvComplete]=useState(true);
 const [runtimePath,setRuntimePath]=useState(''),[localResult,setLocalResult]=useState<LocalResult|null>(null);
-const [returnToNode,setReturnToNode]=useState(false);
+const [returnToWorkspace,setReturnToWorkspace]=useState<'nodes'|'pages'|null>(null);
 const [subscriptionInput,setSubscriptionInput]=useState('');
 const gate=useMemo(()=>new ActionGate(setBusy),[]);
-const [connection,setConnection]=useState<ConnectionCheck|null>(null),[publishEvents,setPublishEvents]=useState<PublishEvent[]>([]);
+const [connection,setConnection]=useState<ConnectionCheck|null>(null);
+const [activity,setActivity]=useState<ActivityEntry[]|null>(null);
 const sessionRevision=useRef(0);
+const liveTest=useLiveNodeTest();
 function applySession(next:Session){
   if(next.revision<sessionRevision.current)return;
   sessionRevision.current=next.revision;
@@ -67,13 +73,28 @@ useEffect(()=>desktopRuntime()?.EventsOn('workbench:auth-expired',revision=>{
   setMessage('API Token 已失效，请重新授权。');
 }),[]);
 async function run(fn:()=>Promise<void>){const release=gate.acquire();if(!release)return;const started=sessionRevision.current;try{await fn();}catch(e){if(sessionRevision.current===started)setMessage(typeof e==='string'?e:e instanceof Error?e.message:'操作失败，请重新检查授权。');}finally{release();}}
-function clearData(){setWorkers([]);setVersions([]);setKv([]);setEvents([]);setPublishEvents([]);setTarget('');setPreflight(null);setComplete(true);setKvComplete(true);}
+function clearData(){setWorkers([]);setVersions([]);setKv([]);setActivity(null);setTarget('');setPreflight(null);setComplete(true);setKvComplete(true);}
 async function refreshWorkers(){const r=await invoke<{items:Worker[];complete:boolean}>('list_workers');setWorkers(r.items);setComplete(r.complete);setMessage('Worker 列表已读取。');}
 async function check(name:string){setTarget(name);setVersions([]);setPreflight(null);const r=await invoke<Preflight>('preflight',{name});setPreflight(r);setVersions(r.versions);setMessage('只读预检完成。普通目标不能直接写入。');}
 async function refreshKV(){const r=await invoke<{items:KV[];complete:boolean}>('list_kv');setKv(r.items);setKvComplete(r.complete);setMessage('KV 资源读取成功。');}
-async function refreshEvents(){setEvents([]);setPublishEvents([]);setEvents(await invoke<Event[]>('list_events'));setPublishEvents(await invoke<PublishEvent[]>('list_publish_events'));setMessage('本地日志已读取。');}
-function navigate(id:Page){if(gate.busy)return;if(id!=='account')setReturnToNode(false);setPage(id);if(id==='projects')void run(refreshWorkers);else if(id==='resources')void run(refreshKV);else if(id==='activity')void run(refreshEvents);else if(id==='local')setMessage('本地运行检查无需连接 Cloudflare。');}
-function openNodeAccount(){if(gate.busy)return;setReturnToNode(true);navigate('account');}
+async function refreshEvents(){
+  const revision = sessionRevision.current;
+  const preflight = await invoke<PreflightEvent[]>('list_events');
+  if (revision !== sessionRevision.current) return;
+  const publish = await invoke<PublishEvent[]>('list_publish_events');
+  if (revision !== sessionRevision.current) return;
+  setActivity(mergeActivity(preflight, publish));
+  setMessage('本地日志已读取。');
+}
+function copyActivity(text:string){
+  void run(async()=>{
+    if (!await desktopRuntime()?.ClipboardSetText(text)) throw new Error('无法写入剪贴板');
+    setMessage('已复制筛选后的日志。');
+  });
+}
+function navigate(id:Page){if(gate.busy)return;if(id!=='account')setReturnToWorkspace(null);setPage(id);if(id==='projects')void run(refreshWorkers);else if(id==='resources')void run(refreshKV);else if(id==='activity')void run(refreshEvents);else if(id==='local')setMessage('本地运行检查无需连接 Cloudflare。');}
+function openWorkspaceAccount(workspace:'nodes'|'pages'){if(gate.busy)return;setReturnToWorkspace(workspace);navigate('account');}
+function openNodeAccount(){openWorkspaceAccount('nodes');}
 function pageButton({id,label,requiresAccount}:typeof navigation[number]){
   return <button aria-current={page===id?'page':undefined} className={page===id?'active':''} key={id}
     disabled={busy||!!requiresAccount&&!session.account} onClick={e=>{
@@ -90,27 +111,30 @@ function addToSubscription(links:string[]){
     return [input.trimEnd(),...additions].filter(Boolean).join('\n');
   });
 }
+if(liveTest?.enabled)return <LiveNodeTest view={liveTest}/>;
 return <><header className="app-header">
   <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div><strong>Workers 工作台</strong><small className="sub">Cloudflare · R05.2 预览版</small></div></div>
   <div className="header-tools">
     <div className="account-pill" data-connected={!!session.account}><span className="account-dot" aria-hidden="true"/>{session.account?.name??'未连接账户'}</div>
     <aside className="sidebar" aria-label="工作台导航">
-      {navigation.filter(item=>item.id==='nodes'||item.id==='account').map(pageButton)}
+      {navigation.filter(item=>item.id==='nodes'||item.id==='pages'||item.id==='account').map(pageButton)}
       <details className="utility-menu">
         <summary>工具</summary>
-        <div className="utility-items">{navigation.filter(item=>item.id!=='nodes'&&item.id!=='account').map(pageButton)}</div>
+        <div className="utility-items">{navigation.filter(item=>item.id!=='nodes'&&item.id!=='pages'&&item.id!=='account').map(pageButton)}</div>
       </details>
     </aside>
   </div>
 </header><div className="shell"><main>
 <div hidden={page!=='nodes'}><DraftWorkspace nodeMode active={page==='nodes'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy} onAddToSubscription={addToSubscription} openSubscriptions={()=>navigate('subscriptions')}/></div>
-<div hidden={page!=='subscriptions'}><SubscriptionWorkspace input={subscriptionInput} onInput={setSubscriptionInput} gate={gate} busy={busy}/></div>
+{page==='pages'&&<PagesWorkspace key={session.revision} active accountId={session.account?.id??''} openAccount={()=>openWorkspaceAccount('pages')} gate={gate} busy={busy}/>}
+<div hidden={page!=='subscriptions'}><SubscriptionWorkspace active={page==='subscriptions'} input={subscriptionInput} onInput={setSubscriptionInput} gate={gate} busy={busy}/></div>
+{page==='recheck'&&<RecheckWorkspace gate={gate} busy={busy} openSubscriptions={()=>navigate('subscriptions')}/>}
 <div hidden={page!=='drafts'}><DraftWorkspace active={page==='drafts'} accountId={session.account?.id??''} accountName={session.account?.name??''} openAccount={openNodeAccount} gate={gate} busy={busy}/></div>
 {page==='local'&&<><h1>本地运行检查</h1><p>通过已安装的官方 workerd 运行一个临时 Worker，检查真实 HTTP 响应。不会连接或修改 Cloudflare 云端资源。</p><section><label>workerd 可执行文件<input value={runtimePath} disabled={busy} onChange={e=>{setRuntimePath(e.target.value);setLocalResult(null);}} placeholder="留空则从 PATH 查找 workerd"/></label><div className="actions"><button disabled={busy} onClick={()=>run(async()=>{const p=await invoke<string>('choose_workerd');if(p){setRuntimePath(p);setLocalResult(null);setMessage('已选择运行器。');}})}>选择文件</button><button disabled={busy} onClick={()=>run(async()=>{setLocalResult(null);const result=await invoke<LocalResult>('local_check',{path:runtimePath.trim()});setLocalResult(result);setMessage(result.passed?'本地 Worker 运行验证通过。':'本地 Worker 验证未通过。');})}>开始检查</button></div><small>此功能为可选诊断。应用本身不捆绑 workerd，也无需安装它即可使用只读管理功能。</small>{localResult&&<div className="result"><h2>{localResult.passed?'本地运行通过':'本地运行未通过'}</h2><dl className="details"><dt>运行器</dt><dd>{localResult.runtime}</dd><dt>HTTP 状态</dt><dd>{localResult.http_status}</dd><dt>响应校验</dt><dd>{localResult.matched?'匹配本次检查':'不匹配'}</dd><dt>检查耗时</dt><dd>{localResult.duration_ms} ms</dd></dl><p>这是本地运行结果，不代表 Cloudflare 云端部署成功。</p></div>}</section></>}
-{page==='account'&&<><h1>账号授权</h1><p>凭据仅用于本次会话，不写入普通数据库。</p><section><div className="actions"><button disabled={busy} onClick={()=>run(async()=>{setConnection(null);const r=await invoke<ConnectionCheck>('cloud_connection');setConnection(r);setMessage(r.reachable?'网络检查完成，授权状态仍未确认。':'无法连接 Cloudflare，请先检查网络。');})}>检查 Cloudflare 网络</button></div>{connection&&<div className="result"><strong>{connectionLabels[connection.stage]??'网络检查失败'}</strong><p>{connection.reachable?`HTTP ${connection.http_status} · ${connection.duration_ms} ms（不代表 Token 有效）`:`${connection.duration_ms} ms · 未收到 API HTTPS 响应`}</p><small>此检查不发送 Token，不修改任何资源。</small></div>}<label>API Token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} disabled={busy}/></label><div className="actions"><button disabled={busy||!token} onClick={()=>run(async()=>{const t=token;setToken('');clearSession();clearData();applySession(await invoke<Session>('connect',{token:t}));setMessage('连接成功。普通云端资源默认只读；隔离发布需要另行确认。');})}>验证并连接</button><button disabled={busy||!session.accounts.length} onClick={()=>run(async()=>{await invoke('disconnect');clearSession();clearData();setToken('');setMessage('本地会话已断开。');})}>断开</button></div><label>目标账户<select disabled={busy||!session.accounts.length} value={session.account?.id??''} onChange={e=>{const account=e.target.value;void run(async()=>{clearData();applySession(await invoke<Session>('select_account',{id:account}));});}}><option value="" disabled>请选择账户</option>{session.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></section><div className="actions account-actions"><button disabled={busy||!session.account} onClick={()=>navigate('nodes')}>{returnToNode?'返回节点工作区':'继续节点部署'}</button><button className="secondary-button" disabled={busy||!session.account} onClick={()=>navigate('projects')}>查看云端项目</button></div></>}
+{page==='account'&&<><h1>账号授权</h1><p>凭据仅用于本次会话，不写入普通数据库。</p><section><div className="actions"><button disabled={busy} onClick={()=>run(async()=>{setConnection(null);const r=await invoke<ConnectionCheck>('cloud_connection');setConnection(r);setMessage(r.reachable?'网络检查完成，授权状态仍未确认。':'无法连接 Cloudflare，请先检查网络。');})}>检查 Cloudflare 网络</button></div>{connection&&<div className="result"><strong>{connectionLabels[connection.stage]??'网络检查失败'}</strong><p>{connection.reachable?`HTTP ${connection.http_status} · ${connection.duration_ms} ms（不代表 Token 有效）`:`${connection.duration_ms} ms · 未收到 API HTTPS 响应`}</p><small>此检查不发送 Token，不修改任何资源。</small></div>}<label>API Token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} disabled={busy}/></label><div className="actions"><button disabled={busy||!token} onClick={()=>run(async()=>{const t=token;setToken('');clearSession();clearData();applySession(await invoke<Session>('connect',{token:t}));setMessage('连接成功。普通云端资源默认只读；隔离发布需要另行确认。');})}>验证并连接</button><button disabled={busy||!session.accounts.length} onClick={()=>run(async()=>{await invoke('disconnect');clearSession();clearData();setToken('');setMessage('本地会话已断开。');})}>断开</button></div><label>目标账户<select disabled={busy||!session.accounts.length} value={session.account?.id??''} onChange={e=>{const account=e.target.value;void run(async()=>{clearData();applySession(await invoke<Session>('select_account',{id:account}));});}}><option value="" disabled>请选择账户</option>{session.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></section><div className="actions account-actions"><button disabled={busy||!session.account} onClick={()=>navigate(returnToWorkspace??'nodes')}>{returnToWorkspace==='pages'?'返回 Pages 节点':returnToWorkspace==='nodes'?'返回节点工作区':'继续节点部署'}</button><button className="secondary-button" disabled={busy||!session.account} onClick={()=>navigate('projects')}>查看云端项目</button></div></>}
 {page==='projects'&&<><h1>云端项目</h1><p>查看 Cloudflare 账户中的 Worker、部署和历史版本。</p><section><div className="actions"><button disabled={busy} onClick={()=>run(refreshWorkers)}>刷新列表</button></div>{!complete&&<p>分页未完整加载，请勿据此判断资源不存在。</p>}{workers.map(w=><div className="item" key={w.name}><div>{w.name}<small className="sub">{w.modified}</small></div><button disabled={busy} onClick={()=>run(()=>check(w.name))}>部署预检</button><button disabled={busy} onClick={()=>run(async()=>{setTarget(w.name);setPreflight(null);setVersions([]);setVersions(await invoke<Version[]>('list_versions',{name:w.name}));setMessage('版本已读取。');})}>版本</button></div>)}{!workers.length&&<p>暂无可见项目，请刷新。</p>}</section><section><h2>新项目名称预检</h2><div className="actions"><input value={target} placeholder="hello-worker" disabled={busy} onChange={e=>{setTarget(e.target.value);setVersions([]);setPreflight(null);}}/><button disabled={busy||!target.trim()} onClick={()=>run(()=>check(target.trim()))}>检查名称</button></div>{preflight&&<div className="result"><strong>{preflight.name}</strong><p>名称：{preflight.exists?'已存在':preflight.listing_complete?'列表中未发现同名项目':'列表不完整'}</p><p>当前部署：{preflight.deployment?.id??'无或不可见'}</p><ul>{preflight.blockers.map(b=><li key={b}>{b}</li>)}</ul><button disabled>确认部署（未开放）</button></div>}</section>{versions.length>0&&<section><h2>{target} · 最近版本</h2>{versions.map((v,i)=><div className="item" key={v.id+i}><span>{v.id}</span><small>{v.created} {v.source}</small></div>)}</section>}</>}
 {page==='resources'&&<><h1>KV 资源</h1><section><div className="actions"><button disabled={busy} onClick={()=>run(refreshKV)}>刷新资源</button></div>{!kvComplete&&<p>分页列表不完整。</p>}{kv.map(k=><div className="item" key={k.id}>{k.title}<small>{k.id}</small></div>)}{!kv.length&&<p>暂无可见数据。</p>}</section></>}
-{page==='activity'&&<><h1>任务日志</h1><p>当前账户的预检和隔离发布状态记录；仅记录本机观察到的操作，不代表公网访问成功。</p><section><button disabled={busy} onClick={()=>run(refreshEvents)}>刷新日志</button><h2>隔离发布</h2>{publishEvents.map(e=><div className="item" key={e.id}><div>{eventLabels[e.event]??e.event}<small className="sub">草稿 {e.draft_id.slice(0,8)} · {e.at} UTC</small></div></div>)}{!publishEvents.length&&<p>暂无隔离发布记录。</p>}<h2>只读预检</h2>{events.map(e=><div className="item" key={e.id}><div>{e.project}<small className="sub">{e.at} UTC</small></div><span>{e.kind==='preflight'?'部署预检':e.kind} · {e.status==='blocked'?'写入阻断':e.status}</span></div>)}{!events.length&&<p>暂无日志。</p>}</section></>}
-{page!=='drafts'&&page!=='nodes'&&page!=='subscriptions'&&<p className="status" role="status">{busy?'处理中…':message}</p>}</main></div></>
+{page==='activity'&&<ActivityWorkspace entries={activity} busy={busy} onRefresh={()=>void run(refreshEvents)} onCopy={copyActivity}/>}
+{page!=='drafts'&&page!=='nodes'&&page!=='pages'&&page!=='subscriptions'&&page!=='recheck'&&<p className="status" role="status">{busy?'处理中…':message}</p>}</main></div></>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

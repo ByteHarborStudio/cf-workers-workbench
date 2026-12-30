@@ -23,10 +23,14 @@ $files = 'Start-Portable.cmd', 'Check-Cloudflare-Network.cmd', 'README-zh-CN.txt
 foreach ($file in $files) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "packaging\$file") -Destination $stage
 }
+$subscriptionStage = (New-Item -ItemType Directory -Path (Join-Path $stage 'subscription-worker')).FullName
+foreach ($file in @('wrangler.toml', 'index.mjs', 'subscription.mjs', 'README-zh-CN.md')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "subscription-worker\$file") -Destination $subscriptionStage
+}
 
 $hash = (Get-FileHash -LiteralPath (Join-Path $stage $exeName) -Algorithm SHA256).Hash
 $checksums = Join-Path $stage 'SHA256SUMS.txt'
 Set-Content -LiteralPath $checksums -Encoding ascii -Value "$hash  $exeName"
-$entries = @($exeName) + $files + 'SHA256SUMS.txt'
+$entries = @($exeName) + $files + 'SHA256SUMS.txt' + 'subscription-worker'
 Compress-Archive -LiteralPath @($entries | ForEach-Object { Join-Path $stage $_ }) -DestinationPath $archive -CompressionLevel Optimal
 Get-FileHash -LiteralPath $archive -Algorithm SHA256

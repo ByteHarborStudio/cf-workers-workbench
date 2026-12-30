@@ -3,6 +3,7 @@ package subscription
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -45,6 +46,7 @@ type Preview struct {
 
 type State struct {
 	URL             string `json:"url"`
+	AutoURL         string `json:"auto_url"`
 	MihomoURL       string `json:"mihomo_url"`
 	SingBoxURL      string `json:"sing_box_url"`
 	Count           int    `json:"count"`
@@ -67,9 +69,11 @@ type revision struct {
 	singBox string
 }
 
-// Service owns one subscription for the lifetime of the desktop process.
+// Service serves one local subscription. A zero-value Service keeps its versions in memory.
 type Service struct {
 	mu                sync.Mutex
+	db                *sql.DB
+	generation        int
 	server            *http.Server
 	address, path     string
 	current, previous revision
@@ -85,6 +89,9 @@ func (s *Service) Inspect(input string) (Preview, error) {
 	_, unsupported := profileNodes(entries)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refresh(); err != nil {
+		return Preview{}, err
+	}
 	return Preview{
 		Digest: fingerprint(s.current.version, entries), Count: len(entries), Duplicates: duplicates,
 		Changed: linkText(entries) != linkText(s.current.entries),
@@ -98,18 +105,17 @@ func (s *Service) Publish(input, digest string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	next := revision{entries: entries, payload: base64.StdEncoding.EncodeToString([]byte(linkText(entries)))}
-	if nodes, unsupported := profileNodes(entries); len(unsupported) == 0 {
-		next.mihomo = nodeprofile.Mihomo(nodes)
-		next.singBox, err = nodeprofile.SingBox(nodes)
-		if err != nil {
-			return State{}, errors.New("无法生成 sing-box 配置")
-		}
+	next, err := buildRevision(entries)
+	if err != nil {
+		return State{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return State{}, errors.New("本机订阅已关闭")
+	}
+	if err := s.refresh(); err != nil {
+		return State{}, err
 	}
 	if digest != fingerprint(s.current.version, entries) {
 		return State{}, errors.New("草稿或订阅版本已改变，请重新预览")
@@ -122,31 +128,109 @@ func (s *Service) Publish(input, digest string) (State, error) {
 			return State{}, err
 		}
 	}
-	s.nextVersion++
-	next.version = s.nextVersion
-	s.previous = s.current
-	s.current = next
+	next.version = s.nextVersion + 1
+	if err := s.commit(next, s.current, next.version); err != nil {
+		return State{}, err
+	}
 	return s.state(), nil
+}
+
+func buildRevision(entries []entry) (revision, error) {
+	rev := revision{entries: entries, payload: base64.StdEncoding.EncodeToString([]byte(linkText(entries)))}
+	if nodes, unsupported := profileNodes(entries); len(unsupported) == 0 {
+		rev.mihomo = nodeprofile.Mihomo(nodes)
+		var err error
+		rev.singBox, err = nodeprofile.SingBox(nodes)
+		if err != nil {
+			return revision{}, errors.New("无法生成 sing-box 配置")
+		}
+	}
+	return rev, nil
 }
 
 func (s *Service) Rollback() (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.previous.version == 0 {
+	if s.closed {
+		return State{}, errors.New("本机订阅已关闭")
+	}
+	if err := s.refresh(); err != nil {
+		return State{}, err
+	}
+	if s.previous.version == 0 {
 		return State{}, errors.New("没有可恢复的订阅版本")
 	}
-	s.current, s.previous = s.previous, s.current
+	if s.server == nil {
+		if err := s.start(); err != nil {
+			return State{}, err
+		}
+	}
+	if err := s.commit(s.previous, s.current, s.nextVersion); err != nil {
+		return State{}, err
+	}
 	return s.state(), nil
+}
+
+func (s *Service) Status() (State, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return State{}, errors.New("本机订阅已关闭")
+	}
+	if err := s.refresh(); err != nil {
+		return State{}, err
+	}
+	if s.current.version == 0 {
+		return State{}, nil
+	}
+	if s.server == nil {
+		if err := s.start(); err != nil {
+			return State{}, err
+		}
+	}
+	return s.state(), nil
+}
+
+func (s *Service) Draft(version int) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.currentRevision(version)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(linkText(current.entries), "\n"), nil
+}
+
+// currentRevision is called with the service mutex held.
+func (s *Service) currentRevision(version int) (revision, error) {
+	if s.closed {
+		return revision{}, errors.New("本机订阅已关闭")
+	}
+	if err := s.refresh(); err != nil {
+		return revision{}, err
+	}
+	if version == 0 || version != s.current.version {
+		return revision{}, errors.New("本机订阅版本已变化，请重新读取")
+	}
+	return s.current, nil
 }
 
 func (s *Service) Close() {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.closed = true
 	server := s.server
+	db := s.db
 	s.current, s.previous = revision{}, revision{}
 	s.mu.Unlock()
 	if server != nil {
 		_ = server.Close()
+	}
+	if db != nil {
+		_ = db.Close()
 	}
 }
 
@@ -155,6 +239,7 @@ func (s *Service) state() State {
 		URL: "http://" + s.address + s.path, Count: len(s.current.entries),
 		Version: s.current.version, PreviousVersion: s.previous.version,
 	}
+	state.AutoURL = state.URL + "/auto"
 	if s.current.mihomo != "" {
 		state.MihomoURL = state.URL + "/mihomo.yaml"
 		state.SingBoxURL = state.URL + "/sing-box.json"
@@ -188,7 +273,16 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	valid := !s.closed && r.Host == s.address && r.URL.RawQuery == ""
 	var payload, mediaType string
-	switch r.URL.EscapedPath() {
+	path := r.URL.EscapedPath()
+	if valid && (path == s.path || strings.HasPrefix(path, s.path+"/")) {
+		// Continue serving the last good in-memory version during a storage failure.
+		_ = s.refresh()
+	}
+	if path == s.path+"/auto" {
+		w.Header().Set("Vary", "User-Agent")
+		path = s.path + subscriptionFormat(r.UserAgent())
+	}
+	switch path {
 	case s.path:
 		payload, mediaType = s.current.payload, "text/plain; charset=utf-8"
 	case s.path + "/mihomo.yaml":
@@ -211,6 +305,18 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, payload)
+	}
+}
+
+func subscriptionFormat(userAgent string) string {
+	agent := strings.ToLower(userAgent)
+	switch {
+	case strings.Contains(agent, "mihomo"), strings.Contains(agent, "clash"):
+		return "/mihomo.yaml"
+	case strings.Contains(agent, "sing-box"), strings.Contains(agent, "singbox"), strings.Contains(agent, "sing_box"):
+		return "/sing-box.json"
+	default:
+		return ""
 	}
 }
 

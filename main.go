@@ -23,6 +23,7 @@ import (
 	"github.com/webhuage-debug/cf-workers-workbench/internal/localcheck"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/recheck"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/storage"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/subscription"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/workbench"
@@ -35,11 +36,15 @@ type App struct {
 	service      *workbench.Service
 	drafts       *draft.Store
 	publishing   *publish.Store
-	subscription subscription.Service
+	subscription *subscription.Service
+	autoCloud    subscription.AutoPublisher
+	recheck      *recheck.Monitor
 	domainPlan   *nodeDomainPlan
 	ctx          context.Context
 	ui           context.Context
 	operationMu  sync.Mutex
+	liveTest     *liveNodeTest
+	pages        pagesWorkflow
 }
 
 // The UI shares a single interaction gate; enforce the same invariant here
@@ -62,6 +67,14 @@ func (a *App) GetDraft(id string) (draft.Draft, error) { return a.drafts.Get(a.a
 
 func (a *App) InspectSubscription(input string) (subscription.Preview, error) {
 	return a.subscription.Inspect(input)
+}
+
+func (a *App) SubscriptionStatus() (subscription.State, error) {
+	return a.subscription.Status()
+}
+
+func (a *App) LoadSubscriptionDraft(version int) (string, error) {
+	return a.subscription.Draft(version)
 }
 
 func (a *App) PublishSubscription(input, digest string) (subscription.State, error) {
@@ -538,7 +551,7 @@ func (a *App) CloudConnection() (workbench.ConnectionCheck, error) {
 	return workbench.CheckConnection(a.appContext()), nil
 }
 
-func run() error {
+func run(live *liveNodeTest) error {
 	// Portable mode is explicitly selected for tests or a writable USB/folder.
 	// Normal launches keep data in the per-user config directory.
 	data := os.Getenv("CFWORKBENCH_DATA_DIR")
@@ -567,12 +580,32 @@ func run() error {
 		return err
 	}
 	defer publishing.Close()
+	subs, err := subscription.Open(filepath.Join(data, "subscriptions.sqlite"))
+	if err != nil {
+		return err
+	}
+	defer subs.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing, ctx: ctx}
-	defer app.subscription.Close()
+	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing,
+		subscription: subs, ctx: ctx, liveTest: live}
+	monitor, err := recheck.Open(ctx, filepath.Join(data, "recheck.sqlite"), subs.RecheckTargets, app.planSubscriptionRecheck)
+	if err != nil {
+		return err
+	}
+	defer monitor.Close()
+	app.recheck = monitor
+	defer func() {
+		app.pages.mu.Lock()
+		defer app.pages.mu.Unlock()
+		app.pages.closeSubscription()
+	}()
+	title := "Workers 工作台 - R05.2 B 版浅色 · 节点管理"
+	if live != nil {
+		title = "Workers 工作台 · 节点现场实测"
+	}
 	return wails.Run(&options.App{
-		Title: "Workers 工作台 - R05.2 B 版浅色 · 节点管理",
+		Title: title,
 		Width: 1120, Height: 760, MinWidth: 840, MinHeight: 580,
 		BackgroundColour: &options.RGBA{R: 244, G: 247, B: 250, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
@@ -581,7 +614,12 @@ func run() error {
 			app.ui = ui
 			app.service.SetExpirationHandler(func(revision uint64) { runtime.EventsEmit(ui, "workbench:auth-expired", revision) })
 		},
-		OnShutdown: func(context.Context) { app.service.Disconnect(); cancel() },
+		OnDomReady: func(context.Context) {
+			if live != nil {
+				_ = app.StartLiveNodeTest()
+			}
+		},
+		OnShutdown: func(context.Context) { app.autoCloud.Disable(); app.service.Disconnect(); cancel() },
 		Bind:       []interface{}{app},
 	})
 }
@@ -657,7 +695,16 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	var live *liveNodeTest
+	if len(os.Args) == 4 && os.Args[1] == "--test-subscription" {
+		var err error
+		live, err = openLiveNodeTest(os.Args[2], os.Args[3])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Live test startup failed:", err)
+			os.Exit(1)
+		}
+	}
+	if err := run(live); err != nil {
 		fmt.Fprintln(os.Stderr, "Workbench startup failed:", err)
 		os.Exit(1)
 	}

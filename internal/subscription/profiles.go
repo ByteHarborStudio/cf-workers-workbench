@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"cmp"
+	"errors"
 	"net/url"
 	"strings"
 	"unicode"
@@ -10,6 +11,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/nodeprofile"
 )
+
+// WebSocketNodes returns the existing translated profiles for a local test.
+func WebSocketNodes(input string) ([]nodeprofile.WSNode, error) {
+	entries, _, err := parse(input)
+	if err != nil {
+		return nil, err
+	}
+	nodes, unsupported := profileNodes(entries)
+	if len(unsupported) > 0 {
+		return nil, errors.New("实测只支持通过 TLS 连接的 WebSocket 节点")
+	}
+	return nodes, nil
+}
 
 // Other transports and query parameters stay in the original v2rayN links.
 // A translated profile requires every entry to be representable.

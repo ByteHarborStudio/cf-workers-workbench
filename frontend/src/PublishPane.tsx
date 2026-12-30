@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ActionGate} from './actionGate';
-import {connectionLabels,type ConnectionCheck} from './connection';
+import {connectionLabels,publicHTTPFailure,type ConnectionCheck} from './connection';
 import {desktopRuntime} from './desktopRuntime';
 import NodeLineCheck from './NodeLineCheck';
 import CustomDomainPane, {type DomainTarget} from './CustomDomainPane';
@@ -13,6 +13,7 @@ function backend():API{const a=(window as unknown as {go?:{main?:{App?:API}}}).g
 const names:Record<string,string>={create:'首次创建',update:'上传并激活新版本',rollback:'回滚'};
 const statuses:Record<string,string>={verified:'控制面核对通过',recovery_required:'写入结果待核对',writing:'存在未完成写入',confirmed:'已确认，尚未写入',uploaded:'已上传，尚未激活',conflict:'部署基线冲突',cancelled:'已停止，未重复写入'};
 const errText=(e:unknown)=>typeof e==='string'?e:e instanceof Error?e.message:'操作失败';
+const endpointKey=(key:string,s:State)=>`${key}|${s.active_version}|${s.active_deployment}|${s.endpoint?.url}`;
 
 function publicResult(check: ConnectionCheck) {
   if (!check.reachable) return `${connectionLabels[check.stage] ?? '公网检查失败'} · ${check.duration_ms} ms`;
@@ -21,7 +22,7 @@ function publicResult(check: ConnectionCheck) {
   return `${outcome} · HTTP ${status} · ${check.duration_ms} ms`;
 }
 
-type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;openSubscriptions?:()=>void;toolbar?:ReactNode;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode};
+type NodeWorkflow={sourceHash:string;accountName:string;openAccount:()=>void;openSubscriptions?:()=>void;toolbar?:ReactNode;probeUpdate?:ReactNode;clientConfig:(blockedReason:string, target?:DomainTarget)=>ReactNode;regionalConfig:(target?:DomainTarget)=>ReactNode};
 type Props={draftId:string;revision:number;saved:boolean;accountId:string;gate:ActionGate;busy:boolean;nodeWorkflow?:NodeWorkflow};
 const modules=[
  {id:'deployment',label:'节点部署'},
@@ -35,7 +36,8 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  const [state,setState]=useState<State|null>(null),[message,setMessage]=useState(''),[acceptedDigest,setAcceptedDigest]=useState(''),[rollback,setRollback]=useState('');
  const [publicConsent,setPublicConsent]=useState(false);
  const [copyMessage,setCopyMessage]=useState('');
- const [domainChoice,setDomainChoice]=useState<{key:string; target:DomainTarget}>();
+ const [domainChoice,setDomainChoice]=useState<{key:string; target:DomainTarget; probe?:ConnectionCheck}>();
+ const [workersProbe,setWorkersProbe]=useState<{key:string; check:ConnectionCheck}>();
  const [module,setModule]=useState<NodeModule>('deployment');
  const [feedbackStep,setFeedbackStep]=useState<'deployment'|'address'>('deployment');
  const key=accountId+'|'+draftId+'|'+revision;
@@ -45,7 +47,13 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  function valid(s:State,k:string){return keyRef.current===k&&s.account===accountId&&s.draft_id===draftId}
  async function run(fn:()=>Promise<State>,step:'deployment'|'address'='deployment'){
   const release=gate.acquire();if(!release)return;running.current=true;setFeedbackStep(step);setMessage('');setAcceptedDigest('');setPublicConsent(false);setCopyMessage('');const k=key;generation.current++;
-  try{const s=await fn();if(valid(s,k))setState(s);else if(keyRef.current===k)setMessage('账户或草稿范围已改变')}
+  try{
+   const s=await fn();
+   if(valid(s,k)){
+    setState(s);
+    if(s.reachability)setWorkersProbe({key:endpointKey(k,s),check:s.reachability});
+   }else if(keyRef.current===k)setMessage('账户或草稿范围已改变');
+  }
   catch(e){if(keyRef.current===k){setMessage(errText(e));try{const s=await backend().PublishState(draftId);if(valid(s,k))setState(s)}catch{}}}
   finally{running.current=false;release()}
  }
@@ -68,12 +76,16 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
  const activeHash=scoped?.versions?.find(version=>version.id===scoped.active_version)?.sha256;
  const nodePublished=saved&&verified&&activeHash===nodeWorkflow?.sourceHash;
  const domainKey=`${key}|${scoped?.active_version}|${scoped?.active_deployment}`;
- const customTarget=domainChoice?.key===domainKey?domainChoice.target:undefined;
+ const selectedDomain=domainChoice?.key===domainKey?domainChoice:undefined;
+ const customTarget=selectedDomain?.target;
  const addressReady=nodePublished&&!!(customTarget||endpoint?.enabled);
- const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!endpoint?.enabled&&!customTarget?'请先启用 workers.dev 地址或绑定自定义测试域名。':'';
- const probe=scoped?.reachability;
- const httpsPassed=!!probe?.reachable&&probe.http_status>=200&&probe.http_status<300;
- const httpsStatus=probe?(httpsPassed?'已收到成功响应':probe.reachable?`HTTP ${probe.http_status}`:connectionLabels[probe.stage]??'检查失败'):'尚未检查';
+ const probe=scoped&&workersProbe?.key===endpointKey(key,scoped)?workersProbe.check:undefined;
+ const selectedProbe=selectedDomain?selectedDomain.probe:probe;
+ const failureStatus=publicHTTPFailure(selectedProbe);
+ const rejected=failureStatus!==undefined;
+ const exportBlockedReason=!accountId?'请先连接 Cloudflare 账户。':!saved?'请先保存节点草稿。':!nodePublished?'请先发布当前草稿并核对活动版本。':!addressReady?'请先启用 workers.dev 地址或绑定自定义测试域名。':rejected?`当前入口返回 HTTP ${failureStatus}。请在「域名接入」重新验证 HTTPS。`:'';
+ const httpsPassed=!!selectedProbe?.reachable&&!rejected;
+ const httpsStatus=selectedProbe?(httpsPassed?'已收到成功响应':selectedProbe.reachable?`HTTP ${selectedProbe.http_status}`:connectionLabels[selectedProbe.stage]??'检查失败'):'尚未检查';
  const endpointPanel=scoped&&verified&&<div className="result node-address">
    {!nodeWorkflow&&<h3>workers.dev 公网地址</h3>}
    {endpoint&&<p>{endpoint.url?`${endpoint.enabled?'已启用':'未启用'} · ${endpoint.url}`:'Cloudflare 未返回 workers.dev 地址。'}</p>}
@@ -86,7 +98,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
      <label className="confirm-label"><input type="checkbox" checked={publicConsent} disabled={busy} onChange={e=>setPublicConsent(e.target.checked)}/>确认允许公网访问此隔离 Worker 的活动版本。</label>
      <button disabled={busy||!publicConsent} onClick={()=>run(()=>backend().EnableWorkersDev(draftId,scoped.worker,scoped.active_deployment,scoped.active_version,publicConsent),'address')}>启用 workers.dev 地址</button>
    </>}
-   {probe&&<p className="probe-result" data-passed={httpsPassed} role="status">{publicResult(probe)}</p>}
+   {probe&&<p className="probe-result" data-passed={probe.reachable&&publicHTTPFailure(probe)===undefined} role="status">{publicResult(probe)}</p>}
    {copyMessage&&<p role="status">{copyMessage}</p>}
  </div>;
  const deploymentDetails=scoped&&<dl className="details"><dt>隔离资源</dt><dd>{scoped.worker||task?.worker||'尚未创建'}</dd><dt>当前部署</dt><dd>{scoped.active_deployment||'尚未核对'}</dd><dt>当前版本</dt><dd>{scoped.active_version||'尚未核对'}</dd>{task&&<><dt>最近任务</dt><dd>{statuses[task.status]??task.status}</dd></>}</dl>;
@@ -120,8 +132,8 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
    <dl className="workflow-status">
      <div><dt>活动部署</dt><dd data-state={nodePublished?'good':'neutral'}>{nodePublished?'已核对当前版本':'待核对'}</dd></div>
      <div><dt>公网地址</dt><dd data-state={customTarget||endpoint?.enabled?'good':'neutral'}>{customTarget?.hostname??(endpoint?.enabled?'已启用':endpoint?'未启用':'尚未检查')}</dd></div>
-     <div><dt>workers.dev HTTPS</dt><dd data-state={probe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
-     <div><dt>客户端配置</dt><dd data-state={exportBlockedReason?'neutral':'ready'}>{exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
+     <div><dt>{customTarget?'自定义域名 HTTPS':'workers.dev HTTPS'}</dt><dd data-state={selectedProbe?(httpsPassed?'good':'bad'):'neutral'}>{httpsStatus}</dd></div>
+     <div><dt>客户端配置</dt><dd data-state={rejected?'bad':exportBlockedReason?'neutral':'ready'}>{rejected?'公网验证失败':exportBlockedReason?'待开放导出':'可导出 · 待客户端实测'}</dd></div>
    </dl>
    <div className="node-module" id="node-module-deployment" hidden={module!=='deployment'}>
        <h1>节点部署</h1>
@@ -130,6 +142,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
          <button className={accountId?'secondary-button':undefined} disabled={busy} onClick={nodeWorkflow.openAccount}>{accountId?'管理账户':'前往账号授权'}</button>
        </div>
        {deployment}
+       {nodeWorkflow.probeUpdate}
        {feedbackStep==='deployment'&&feedback}
        {nodePublished&&<div className="actions">
          <button className="secondary-button" disabled={busy} onClick={()=>setModule('address')}>进入域名接入</button>
@@ -139,7 +152,9 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        <h1>域名接入</h1>
        {endpointPanel||<p>发布并核对活动版本后，可检查并启用地址。</p>}
        {nodePublished&&<CustomDomainPane key={domainKey} id={draftId} revision={revision} gate={gate} busy={busy}
-         selected={customTarget} onSelect={target=>setDomainChoice(target?{key:domainKey,target}:undefined)}/>}
+         selected={customTarget} onSelect={(target,probe)=>setDomainChoice(target?{key:domainKey,target,probe}:undefined)}
+         onProbe={(target,probe)=>setDomainChoice(current=>current?.key===domainKey&&current.target.hostname===target.hostname&&current.target.zone===target.zone
+           ?{...current,probe}:current)}/>}
        {feedbackStep==='address'&&feedback}
        <div className="actions">
          {nodePublished?(addressReady&&<button className="secondary-button" disabled={busy} onClick={()=>setModule('lines')}>进入 IP 优选</button>):
@@ -151,7 +166,7 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
        {addressReady?<>
          <NodeLineCheck key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}
            draftId={draftId} revision={revision} gate={gate} busy={busy} target={customTarget} address={customTarget?.hostname??endpoint?.url??''}/>
-         <div className="actions"><button className="secondary-button" disabled={busy} onClick={()=>setModule('export')}>进入批量节点</button></div>
+         <div className="actions"><button className="secondary-button" disabled={busy} onClick={()=>setModule('export')}>进入多地区批量节点</button></div>
        </>:<><p>{exportBlockedReason}</p>
          <button className="secondary-button" disabled={busy} onClick={()=>setModule(nodePublished?'address':'deployment')}>{nodePublished?'前往域名接入':'前往节点部署'}</button>
        </>}
@@ -159,7 +174,11 @@ export default function PublishPane({draftId,revision,saved,accountId,gate,busy,
    <div className="node-module" id="node-module-export" hidden={module!=='export'}>
        <h1>批量节点</h1>
        {addressReady&&<p>配置地址 · {customTarget?.hostname??endpoint?.url}</p>}
-       {nodeWorkflow.clientConfig(exportBlockedReason, customTarget)}
+       {addressReady&&<div key={`${domainKey}|${customTarget?.hostname??endpoint?.url}`}>{nodeWorkflow.regionalConfig(customTarget)}</div>}
+       <details open={!addressReady} className="deployment-details">
+         <summary>按域名导出</summary>
+         {nodeWorkflow.clientConfig(exportBlockedReason, customTarget)}
+       </details>
        {!addressReady&&<div className="actions">
          <button className="secondary-button" disabled={busy} onClick={()=>setModule(nodePublished?'address':'deployment')}>{nodePublished?'前往域名接入':'前往节点部署'}</button>
        </div>}

@@ -3,6 +3,8 @@ package nodeprofile
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -17,6 +19,15 @@ type WSNode struct {
 	SNI        string
 	Host       string
 	Path       string
+}
+
+func (node WSNode) Link() string {
+	query := url.Values{"security": {"tls"}, "sni": {node.SNI}, "type": {"ws"}, "host": {node.Host}, "path": {node.Path}}
+	if node.Protocol == "vless" {
+		query.Set("encryption", "none")
+	}
+	link := url.URL{Scheme: node.Protocol, User: url.User(node.Credential), Host: net.JoinHostPort(node.Server, strconv.Itoa(node.Port)), RawQuery: query.Encode(), Fragment: node.Name}
+	return link.String()
 }
 
 const selectorName = "Workers"

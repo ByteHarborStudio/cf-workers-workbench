@@ -1,0 +1,106 @@
+name: Cross-platform workbench QA
+
+on:
+  push:
+    branches: ['codex/qa-r05-2-*']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            platform: linux-x64
+          - runner: macos-15
+            target: darwin/arm64
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      NATIVE_TARGET: ${{ matrix.target }}
+      QA_PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth xdotool
+      - name: Test and build frontend
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test tests/actionGate.test.mjs
+          npm run build
+      - name: Run native Go and subscription Worker tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CGO_ENABLED=1
+          tags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then tags=(-tags webkit2_41); fi
+          go test -mod=readonly -count=1 "${tags[@]}" ./...
+          node --test subscription-worker/subscription.test.mjs
+      - name: Build and extract native desktop preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CGO_ENABLED=1
+          tags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then tags=(-tags webkit2_41); fi
+          go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$NATIVE_TARGET" "${tags[@]}"
+          mkdir -p "$RUNNER_TEMP/extracted" artifacts
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ditto -c -k --keepParent build/bin/CFWorkersWorkbench.app "artifacts/CFWorkersWorkbench-$QA_PLATFORM.zip"
+            ditto -x -k "artifacts/CFWorkersWorkbench-$QA_PLATFORM.zip" "$RUNNER_TEMP/extracted"
+          else
+            tar -C build/bin -czf "artifacts/CFWorkersWorkbench-$QA_PLATFORM.tar.gz" CFWorkersWorkbench
+            tar -xzf "artifacts/CFWorkersWorkbench-$QA_PLATFORM.tar.gz" -C "$RUNNER_TEMP/extracted"
+          fi
+      - name: Launch the extracted preview with isolated data
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CFWORKBENCH_DATA_DIR="$RUNNER_TEMP/workbench-native-data"
+          cat > "$RUNNER_TEMP/test-launch.sh" <<'SH'
+          set -euo pipefail
+          "$1" > "$RUNNER_TEMP/workbench-native.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for i in {1..25}; do
+            if [[ -s "$CFWORKBENCH_DATA_DIR/recheck.sqlite" && -s "$CFWORKBENCH_DATA_DIR/subscriptions.sqlite" ]]; then break; fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then cat "$RUNNER_TEMP/workbench-native.log"; exit 1; fi
+            sleep 0.4
+          done
+          test -s "$CFWORKBENCH_DATA_DIR/recheck.sqlite"
+          test -s "$CFWORKBENCH_DATA_DIR/subscriptions.sqlite"
+          sleep 2
+          if ! kill -0 "$app_pid" 2>/dev/null; then cat "$RUNNER_TEMP/workbench-native.log"; exit 1; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xdotool search --onlyvisible --pid "$app_pid" >/dev/null
+          fi
+          echo "NATIVE_LAUNCH_OK $RUNNER_OS $RUNNER_ARCH"
+          SH
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            bash "$RUNNER_TEMP/test-launch.sh" "$RUNNER_TEMP/extracted/CFWorkersWorkbench.app/Contents/MacOS/CFWorkersWorkbench"
+          else
+            xvfb-run -a bash "$RUNNER_TEMP/test-launch.sh" "$RUNNER_TEMP/extracted/CFWorkersWorkbench"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench-qa-${{ matrix.platform }}
+          path: artifacts/
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import PublishPane from './PublishPane';
 import NodeConfigPane from './NodeConfigPane';
+import RegionalBatchPane from './RegionalBatchPane';
 import type {DomainTarget} from './CustomDomainPane';
 import {ActionGate} from './actionGate';
 import {desktopRuntime} from './desktopRuntime';
@@ -11,6 +12,7 @@ type Preview={http_status:number;body:string;duration_ms:number;truncated:boolea
 type Plan={draft_id:string;revision:number;name:string;account:string;source_sha256:string;source_bytes:number;compatibility_date:string;operation:string;deployment:{id:string;versions:{id:string;percentage:number|null}[]}|null;listing_complete:boolean;can_execute:boolean;blockers:string[];expires:string;digest:string};
 type API={ListDrafts():Promise<Summary[]>;GetDraft(id:string):Promise<Draft>;SaveDraft(d:Draft):Promise<Draft>;ImportWorker():Promise<string>;ChooseWorkerd():Promise<string>;PreviewDraft(id:string,revision:number,path:string,confirmed:boolean):Promise<Preview>;PlanDraft(id:string,revision:number):Promise<Plan>;
   NewNodeDraft():Promise<{draft:Draft;key:string}>;
+  PrepareNativeProbeUpdate(id:string,revision:number,key:string):Promise<Draft>;
   ListNodeDrafts():Promise<{active:Summary[];removed:Summary[]}>;
   RemoveNodeDraft(id:string,revision:number):Promise<void>;
   RestoreNodeDraft(id:string):Promise<void>;
@@ -82,7 +84,22 @@ const editor=<>
 </>;
 const messageBox=<p role="status" className="status">{busy?'处理中…':message}</p>;
 function renderPublishPane(){return <PublishPane key={draft.id} draftId={draft.id} revision={draft.revision} saved={saved} accountId={accountId} gate={gate} busy={busy}
-  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,openSubscriptions,toolbar:nodeMode?draftToolbar:undefined,clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
+  nodeWorkflow={isNode?{sourceHash:draft.sha256,accountName,openAccount,openSubscriptions,toolbar:nodeMode?draftToolbar:undefined,
+    probeUpdate:saved&&!draft.source.includes('\n// Workers Workbench native probe v1\n')&&<details className="deployment-details">
+      <summary>为旧节点添加测速模块</summary>
+      <label>原节点 UUID<input type="password" value={nodeKey} disabled={busy} autoComplete="off" onChange={e=>setNodeKey(e.target.value)}/></label>
+      <button disabled={busy||!nodeKey.trim()} onClick={()=>run(async()=>{
+        loaded(await backend().PrepareNativeProbeUpdate(draft.id,draft.revision,nodeKey));
+        setMessage('测速模块已写入本地草稿。生成更新计划并发布后可测速。');
+      })}>保存测速更新草稿</button>
+    </details>,
+    regionalConfig:target=>onAddToSubscription&&<RegionalBatchPane draftId={draft.id} revision={draft.revision}
+      nodeKey={nodeKey} onKeyChange={setNodeKey} gate={gate} busy={busy} target={target} publishedDrafts={list}
+      onPublish={links=>{
+        onAddToSubscription(links);
+        openSubscriptions?.();
+      }}/>,
+    clientConfig:(reason,target)=><NodeConfigPane key={draft.id} nodeKey={nodeKey} onKeyChange={setNodeKey} blockedReason={reason} busy={busy}
     onCopyKey={()=>run(async()=>{
       if(!await desktopRuntime()?.ClipboardSetText(nodeKey.trim()))throw new Error('无法写入剪贴板');
       setMessage('已复制节点 UUID。');

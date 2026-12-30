@@ -5,6 +5,10 @@ export type ConnectionCheck = {
   duration_ms: number;
 };
 
+export function publicHTTPFailure(check: ConnectionCheck | undefined): number | undefined {
+  if (check?.reachable && (check.http_status < 200 || check.http_status >= 300)) return check.http_status;
+}
+
 export const connectionLabels: Record<string, string> = {
   http_response: '已收到 HTTPS 响应',
   dns: '域名解析失败',

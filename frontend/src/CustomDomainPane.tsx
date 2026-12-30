@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {ActionGate} from './actionGate';
-import {connectionLabels, type ConnectionCheck} from './connection';
+import {connectionLabels, publicHTTPFailure, type ConnectionCheck} from './connection';
 
 export type DomainTarget = {zone: string; hostname: string};
 type DomainCheck = DomainTarget & {worker: string; status: string; url?: string; plan?: string};
@@ -15,10 +15,11 @@ type Props = {
   gate: ActionGate;
   busy: boolean;
   selected?: DomainTarget;
-  onSelect: (target?: DomainTarget) => void;
+  onSelect: (target?: DomainTarget, probe?: ConnectionCheck) => void;
+  onProbe: (target: DomainTarget, probe: ConnectionCheck) => void;
 };
 
-export default function CustomDomainPane({id, revision, gate, busy, selected, onSelect}: Props) {
+export default function CustomDomainPane({id, revision, gate, busy, selected, onSelect, onProbe}: Props) {
   const [zone, setZone] = useState('');
   const [hostname, setHostname] = useState('');
   const [check, setCheck] = useState<DomainCheck>();
@@ -50,6 +51,7 @@ export default function CustomDomainPane({id, revision, gate, busy, selected, on
 
   const target = check ? {zone: check.zone, hostname: check.hostname} : undefined;
   const status = check?.status;
+  const rejected = publicHTTPFailure(probe) !== undefined;
 
   return <details className="result domain-setup">
     <summary>使用自定义测试域名</summary>
@@ -82,15 +84,17 @@ export default function CustomDomainPane({id, revision, gate, busy, selected, on
       <p className="probe-result" data-passed="true" role="status">绑定已核对 · {check.url}</p>
       <div className="actions">
         <button className="secondary-button" disabled={busy} onClick={() => void run(async api => {
-          setProbe(undefined);
-          setProbe(await api.ProbeNodeDomain(id, revision, target));
+          const result = await api.ProbeNodeDomain(id, revision, target);
+          setProbe(result);
+          onProbe(target, result);
         })}>验证自定义域名 HTTPS</button>
-        {selected?.hostname !== target.hostname && <button disabled={busy} onClick={() => onSelect(target)}>用此域名导出节点</button>}
+        {selected?.hostname !== target.hostname && <button disabled={busy || rejected} onClick={() => onSelect(target, probe)}>用此域名导出节点</button>}
       </div>
     </>}
     {probe && <p className="probe-result" data-passed={probe.reachable && probe.http_status >= 200 && probe.http_status < 300} role="status">
       {probe.reachable ? `HTTP ${probe.http_status}` : connectionLabels[probe.stage] ?? '连接失败'} · {probe.duration_ms} ms
     </p>}
+    {rejected && <p className="sub">公网入口返回错误。请重新验证 HTTPS，成功后可继续导出。</p>}
     {selected && <div className="actions">
       <span>当前导出地址 · {selected.hostname}</span>
       <button className="secondary-button" disabled={busy} onClick={() => onSelect(undefined)}>改用 workers.dev</button>
