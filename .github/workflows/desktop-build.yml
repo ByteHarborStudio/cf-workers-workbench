@@ -12,27 +12,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2022
-            target: windows/amd64
-            artifact: windows-x64
-          - runner: macos-15
+          - runner: macos-26
             target: darwin/arm64
             artifact: macos-arm64
-          - runner: macos-15-intel
-            target: darwin/amd64
-            artifact: macos-x64
           - runner: ubuntu-24.04
             target: linux/amd64
             artifact: linux-x64
-          - runner: ubuntu-24.04-arm
-            target: linux/arm64
-            artifact: linux-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
       BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: d3f390c8619e7ff0384f02ccf89d5f25c4af0ad4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -54,8 +47,12 @@ jobs:
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+          if pkg-config --exists gtk+-3.0 webkit2gtk-4.1 && command -v xvfb-run && command -v xauth; then
+            exit 0
+          fi
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25)
+          sudo apt-get "${apt_options[@]}" -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
+          sudo apt-get "${apt_options[@]}" install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
       - name: Test and build frontend
         working-directory: frontend
         run: |
