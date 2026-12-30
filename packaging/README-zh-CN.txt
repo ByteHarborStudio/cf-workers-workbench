@@ -1,4 +1,4 @@
-CF Workers Workbench 1.0.0 · Windows x64
+CF Workers Workbench 1.0.1 · Windows x64
 
 1. 将完整 ZIP 解压到可写目录。系统需要 Microsoft Edge WebView2 Runtime。
 2. 双击 CFWorkersWorkbench.exe。普通启动沿用 R05.1 的用户数据目录

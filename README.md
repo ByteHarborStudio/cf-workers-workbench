@@ -2,7 +2,7 @@
 
 面向个人 Cloudflare 账户的桌面工作台。用可视化界面部署 Pages 或 Workers 节点，实测线路，再把通过的线路发布成可跨设备刷新的订阅。
 
-[下载 Windows x64](https://github.com/webhuage-debug/cf-workers-workbench/releases/download/v1.0.0/CFWorkersWorkbench-1.0.0-win-x64.zip) · [查看 v1.0.0 发布说明](https://github.com/webhuage-debug/cf-workers-workbench/releases/tag/v1.0.0) · [反馈问题](https://github.com/webhuage-debug/cf-workers-workbench/issues)
+[下载最新版](https://github.com/webhuage-debug/cf-workers-workbench/releases/latest) · [反馈问题](https://github.com/webhuage-debug/cf-workers-workbench/issues)
 
 ![CF Workers Workbench v1.0.0 的节点订阅页面，使用演示账户和演示数据](docs/images/subscriptions-v1.0.0.png)
 
@@ -16,7 +16,7 @@
 
 ## 快速上手
 
-1. [下载 Windows x64 ZIP](https://github.com/webhuage-debug/cf-workers-workbench/releases/download/v1.0.0/CFWorkersWorkbench-1.0.0-win-x64.zip)，完整解压后运行 `CFWorkersWorkbench.exe`。系统需要 Microsoft Edge WebView2 Runtime。
+1. 从发布页下载对应系统和处理器的包。Windows x64 解压后运行 `CFWorkersWorkbench.exe`，需要 Microsoft Edge WebView2 Runtime。macOS 解压后打开 `CFWorkersWorkbench.app`。Linux 解压后运行 `CFWorkersWorkbench`，需要 GTK 3 和 WebKitGTK 4.1。
 2. 打开「部署节点」，连接 Cloudflare 账户。Pages 部署需要所选账户的 Pages 编辑权限。新建 Pages 节点，确认计划并开始部署和实测。
 3. 点击「使用通过线路」，预览并发布本机订阅。只在当前电脑测试时，展开「仅本机使用」复制对应地址。
 4. 想在其他设备使用时，点「开通并发布订阅」，然后把 HTTPS 地址导入客户端并刷新。开通需要 Pages 与 Workers Scripts 编辑权限。在「订阅服务信息」里保存服务地址和管理密钥。
@@ -25,10 +25,11 @@
 
 ## 支持范围
 
-| 项目 | v1.0.0 |
+| 项目 | 支持范围 |
 | --- | --- |
 | Windows x64 | 提供便携 ZIP，需要 WebView2，程序尚未代码签名 |
-| macOS、Linux | 提供源码和构建流程，原生桌面验收待完成 |
+| macOS | Apple 芯片与 Intel 为独立构建目标，下载以发布页附件为准 |
+| Linux | Ubuntu 24.04 x64 与 ARM64 为独立构建目标，下载以发布页附件为准 |
 | 节点协议 | 支持经 WebSocket 和 TLS 承载 TCP 的 VLESS 与 Trojan |
 | 订阅格式 | v2rayN、Mihomo YAML、sing-box JSON。手动导入的链接需匹配支持的转换参数 |
 

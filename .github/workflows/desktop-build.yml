@@ -28,16 +28,11 @@ jobs:
             target: linux/arm64
             artifact: linux-arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
       BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - name: Read package version
-        shell: pwsh
-        run: |
-          $version = (Get-Content -LiteralPath wails.json -Raw | ConvertFrom-Json).info.productVersion
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid desktop version.' }
-          "PACKAGE_NAME=CFWorkersWorkbench-$version-${{ matrix.artifact }}" >> $env:GITHUB_ENV
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -46,11 +41,19 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Check native build target and read version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env GOOS)/$(go env GOARCH)" = "$BUILD_TARGET"
+          version="$(node -p 'require("./wails.json").info.productVersion')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
+          echo "PACKAGE_NAME=CFWorkersWorkbench-$version-${{ matrix.artifact }}" >> "$GITHUB_ENV"
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
       - name: Test and build frontend
         working-directory: frontend
         run: |
@@ -64,7 +67,7 @@ jobs:
           go mod download
           if ($LASTEXITCODE -ne 0) { throw 'Go dependencies are unavailable' }
           ./Package-Preview.ps1 -OutputDirectory artifacts -Offline
-      - name: Build and package macOS and Linux
+      - name: Test, build, and package macOS and Linux
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -75,6 +78,7 @@ jobs:
           fi
           export CGO_ENABLED=1
           go test -mod=readonly "${tags[@]}" ./...
+          node --test subscription-worker/subscription.test.mjs
           go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$BUILD_TARGET" "${tags[@]}"
           mkdir -p artifacts
           if [[ "$RUNNER_OS" == 'macOS' ]]; then
@@ -82,6 +86,36 @@ jobs:
           else
             tar -C build/bin -czf "artifacts/$PACKAGE_NAME.tar.gz" CFWorkersWorkbench
           fi
+      - name: Launch the packaged macOS or Linux application
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d)"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ditto -x -k "artifacts/$PACKAGE_NAME.zip" "$test_dir"
+            app="$test_dir/CFWorkersWorkbench.app/Contents/MacOS/CFWorkersWorkbench"
+            lipo -verify_arch "$(uname -m)" "$app"
+            launcher=()
+          else
+            tar -xzf "artifacts/$PACKAGE_NAME.tar.gz" -C "$test_dir"
+            app="$test_dir/CFWorkersWorkbench"
+            file "$app" | grep -F "$(go env GOARCH | sed -e 's/^amd64$/x86-64/' -e 's/^arm64$/aarch64/')"
+            launcher=(xvfb-run -a)
+          fi
+          export CFWORKBENCH_DATA_DIR="$test_dir/data"
+          # A documentation-only IP makes the existing test mode stop before sending any traffic.
+          printf '%s\n' 'trojan://fixture@192.0.2.9:443?type=ws&security=tls&sni=example.test&host=example.test&path=%2Ftrojan#Desktop-smoke' > "$test_dir/fixture.txt"
+          "${launcher[@]}" "$app" --test-subscription "$test_dir/fixture.txt" "$test_dir/result.json" > "$test_dir/launch.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if [[ -s "$test_dir/result.json" ]]; then break; fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then cat "$test_dir/launch.log"; exit 1; fi
+            sleep 1
+          done
+          if [[ ! -s "$test_dir/result.json" ]]; then cat "$test_dir/launch.log"; exit 1; fi
+          node -e 'const r = require(process.argv[1]); if (!r.ended_at || r.rows?.[0]?.result?.stage !== "address") process.exit(1)' "$test_dir/result.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE_NAME }}
