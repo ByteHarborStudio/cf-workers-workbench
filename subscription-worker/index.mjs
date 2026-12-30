@@ -1,7 +1,7 @@
 import {DurableObject} from 'cloudflare:workers';
 import {serveWorker, serveSubscription} from './subscription.mjs';
 
-export default {fetch: serveWorker};
+export default {fetch: (request, env) => serveWorker(request, env)};
 
 export class SubscriptionStore extends DurableObject {
   fetch(request) {

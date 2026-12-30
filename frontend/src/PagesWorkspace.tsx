@@ -24,6 +24,7 @@ type PagesAPI = {
   ExecutePagesWorkflow(plan: string, confirmed: boolean): Promise<PagesView>;
   RecheckPagesWorkflow(name: string, credential: string): Promise<PagesView>;
   PagesNodeUUID(): Promise<string>;
+  LoadVerifiedPagesDraft(version: number): Promise<string>;
 };
 
 const stages: Record<string, string> = {
@@ -36,9 +37,16 @@ function pagesAPI() {
   return (window as Window & {go?: {main?: {App?: PagesAPI}}}).go?.main?.App;
 }
 
-type Props = {accountId: string; active: boolean; openAccount: () => void; gate: ActionGate; busy: boolean};
+type Props = {
+  accountId: string;
+  active: boolean;
+  openAccount: () => void;
+  openSubscriptionDraft: (links: string[]) => void;
+  gate: ActionGate;
+  busy: boolean;
+};
 
-export default function PagesWorkspace({accountId, active, openAccount, gate, busy}: Props) {
+export default function PagesWorkspace({accountId, active, openAccount, openSubscriptionDraft, gate, busy}: Props) {
   const [view, setView] = useState<PagesView>();
   const [accepted, setAccepted] = useState(false);
   const [project, setProject] = useState('');
@@ -82,6 +90,14 @@ export default function PagesWorkspace({accountId, active, openAccount, gate, bu
   async function copy(text: string, message: string) {
     if (!await desktopRuntime()?.ClipboardSetText(text)) throw new Error('无法写入剪贴板');
     setMessage(message);
+  }
+
+  async function useVerifiedSubscription(version: number) {
+    let links = '';
+    await run(async api => {
+      links = await api.LoadVerifiedPagesDraft(version);
+    });
+    if (links) openSubscriptionDraft(links.split('\n'));
   }
 
   const running = busy || !!view?.running;
@@ -154,6 +170,8 @@ export default function PagesWorkspace({accountId, active, openAccount, gate, bu
         <label>本机自动识别订阅<input readOnly value={subscription.auto_url}/></label>
         <div className="actions">
           <button disabled={running} onClick={() => void run(() => copy(subscription.auto_url, '已复制订阅地址。'))}>复制订阅地址</button>
+          {view.stage === 'complete' && <button className="secondary-button" disabled={running}
+            onClick={() => void useVerifiedSubscription(subscription.version)}>将通过线路加入订阅草稿</button>}
           {view?.deployment && <button className="secondary-button" disabled={running}
             onClick={() => void run(async api => copy(await api.PagesNodeUUID(), '已复制节点 UUID，请私下保存。'))}>复制节点 UUID</button>}
         </div>

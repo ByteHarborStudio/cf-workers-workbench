@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {timingSafeEqual} from 'node:crypto';
 import {serveWorker, serveSubscription} from './subscription.mjs';
 
 const secret = 'a'.repeat(64);
@@ -13,13 +14,13 @@ function harness() {
     kv,
     transactionSync(action) {return action();},
   };
-  let worker = {fetch: request => serveSubscription(request, storage)};
+  let worker = {fetch: request => serveSubscription(request, storage, timingSafeEqual)};
   const env = {ADMIN_SECRET: secret, SUBSCRIPTION: {idFromName: name => name, get: () => worker}};
   return {
-    restartWorker() {worker = {fetch: request => serveSubscription(request, storage)};},
+    restartWorker() {worker = {fetch: request => serveSubscription(request, storage, timingSafeEqual)};},
     failWrite() {storage.kv = {get: key => records.get(key), put() {throw new Error('storage write failed');}};},
     recoverWrites() {storage.kv = kv;},
-    send(path, options) {return serveWorker(new Request(endpoint + path, options), env);},
+    send(path, options) {return serveWorker(new Request(endpoint + path, options), env, timingSafeEqual);},
   };
 }
 

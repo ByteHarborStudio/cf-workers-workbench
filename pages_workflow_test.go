@@ -5,11 +5,44 @@ import (
 	"testing"
 
 	"github.com/webhuage-debug/cf-workers-workbench/internal/publish"
+	"github.com/webhuage-debug/cf-workers-workbench/internal/subscription"
 )
 
 type observedPages struct {
 	t       *testing.T
 	project publish.PagesProject
+}
+
+func TestPagesVerifiedDraftUsesCurrentScopedResult(t *testing.T) {
+	scope, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service := &subscription.Service{}
+	t.Cleanup(service.Close)
+	const link = "trojan://test-password@verified.example:443?type=ws&security=tls&path=%2Ftrojan#Verified"
+	preview, err := service.Inspect(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := service.Publish(link, preview.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := pagesWorkflow{scope: scope, sub: service,
+		view: pagesWorkflowView{Stage: "complete", Subscription: &state}}
+	draft, err := workflow.verifiedDraft(scope, state.Version)
+	if err != nil || draft != link {
+		t.Fatalf("verified subscription could not be loaded: %v", err)
+	}
+	if _, err := workflow.verifiedDraft(context.Background(), state.Version); err == nil {
+		t.Fatal("another account session loaded the verified subscription")
+	}
+	if _, err := workflow.verifiedDraft(scope, state.Version+1); err == nil {
+		t.Fatal("an unrecognized subscription version was accepted")
+	}
+	workflow.view.Running = true
+	if _, err := workflow.verifiedDraft(scope, state.Version); err == nil {
+		t.Fatal("the previous result was offered while a new verification was running")
+	}
 }
 
 func (p observedPages) PagesProject(context.Context, string) (publish.PagesProject, error) {

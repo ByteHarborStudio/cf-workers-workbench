@@ -171,6 +171,10 @@ func (c *Cloud) Exists(ctx context.Context, name string) (bool, error) {
 	if _, e := c.base(name); e != nil {
 		return false, e
 	}
+	return c.scriptExists(ctx, name)
+}
+
+func (c *Cloud) scriptExists(ctx context.Context, name string) (bool, error) {
 	b, e := c.request(ctx, "GET", "/accounts/"+c.account+"/workers/scripts", "", nil, false)
 	if e != nil {
 		return false, e
@@ -281,6 +285,15 @@ func packageArtifact(a Artifact, marker string) ([]byte, string, error) {
 	if !markerRE.MatchString(marker) {
 		return nil, "", errors.New("invalid version marker")
 	}
+	return packageModules(map[string]any{
+		"main_module": "worker.js", "compatibility_date": a.Date, "bindings": []any{},
+		"annotations": map[string]string{"workers/tag": marker, "workers/message": "workbench sha256 " + a.Hash},
+	}, workerModule{"worker.js", a.Source})
+}
+
+type workerModule struct{ name, source string }
+
+func packageModules(metadata map[string]any, modules ...workerModule) ([]byte, string, error) {
 	var buf bytes.Buffer
 	m := multipart.NewWriter(&buf)
 	part := func(name, file, kind string, data []byte) error {
@@ -294,12 +307,17 @@ func packageArtifact(a Artifact, marker string) ([]byte, string, error) {
 		_, e = w.Write(data)
 		return e
 	}
-	meta, _ := json.Marshal(map[string]any{"main_module": "worker.js", "compatibility_date": a.Date, "bindings": []any{}, "annotations": map[string]string{"workers/tag": marker, "workers/message": "workbench sha256 " + a.Hash}})
+	meta, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, "", err
+	}
 	if e := part("metadata", "metadata.json", "application/json", meta); e != nil {
 		return nil, "", e
 	}
-	if e := part("worker.js", "worker.js", "application/javascript+module", []byte(a.Source)); e != nil {
-		return nil, "", e
+	for _, module := range modules {
+		if err := part(module.name, module.name, "application/javascript+module", []byte(module.source)); err != nil {
+			return nil, "", err
+		}
 	}
 	if e := m.Close(); e != nil {
 		return nil, "", e

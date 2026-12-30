@@ -4,6 +4,10 @@
 
 ## 部署订阅服务
 
+在工作台连接 Cloudflare 账户后，打开 **工具 → 节点订阅 → 跨设备订阅 → 开通订阅服务**。令牌需包含所选账户的 Cloudflare Pages 编辑和 Workers Scripts 编辑权限。确认后，工作台创建一个 Pages 订阅入口和一个保存订阅的 Worker，验证公网接口后填入服务地址和管理密钥。请把两者保存在密码管理器里。发布本机版本后，即可复制不同客户端的 HTTPS 订阅地址。
+
+### 手动部署独立 Worker
+
 1. 在 Cloudflare 账户启用 `workers.dev` 子域名。在此文件夹打开终端，使用 Wrangler 登录并部署独立 Worker。首次发布时，确认终端显示的是预期的 Cloudflare 账户和服务名。
 
    ```powershell

@@ -206,6 +206,25 @@ func (a *App) PagesNodeUUID() (string, error) {
 	return p.key.String(), nil
 }
 
+func (a *App) LoadVerifiedPagesDraft(version int) (string, error) {
+	scope, _, err := a.pagesSession()
+	if err != nil {
+		return "", err
+	}
+	return a.pages.verifiedDraft(scope, version)
+}
+
+func (p *pagesWorkflow) verifiedDraft(scope context.Context, version int) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	verified := p.view.Subscription
+	if p.scope != scope || p.view.Stage != "complete" || p.view.Running ||
+		verified == nil || verified.Version != version || p.sub == nil {
+		return "", errors.New("Pages 实测结果已变化，请重新读取验证结果")
+	}
+	return p.sub.Draft(version)
+}
+
 func (p *pagesWorkflow) setRunning() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

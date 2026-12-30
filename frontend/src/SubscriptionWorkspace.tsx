@@ -46,9 +46,10 @@ function Changes({title, nodes}: {title: string; nodes: Node[]}) {
   </div>;
 }
 
-type Props = {input: string; onInput: (value: string) => void; gate: ActionGate; busy: boolean; active: boolean};
+type Props = {input: string; onInput: (value: string) => void; gate: ActionGate; busy: boolean; active: boolean;
+  accountName: string; accountRevision: number; openAccount: () => void};
 
-export default function SubscriptionWorkspace({input, onInput, gate, busy, active}: Props) {
+export default function SubscriptionWorkspace({input, onInput, gate, busy, active, accountName, accountRevision, openAccount}: Props) {
   const [checked, setChecked] = useState<{input: string; preview: Preview} | null>(null);
   const [state, setState] = useState<State | null>(null);
   const [message, setMessage] = useState('');
@@ -147,7 +148,8 @@ export default function SubscriptionWorkspace({input, onInput, gate, busy, activ
         })}>恢复第 {state.previous_version} 版</button>}
       </div>
     </section>
-    <CloudSubscriptionPane active={active} busy={busy} localVersion={state?.version ?? 0} run={run} tell={setMessage} onCopy={copyAddress}/>
+    <CloudSubscriptionPane key={accountRevision} active={active} busy={busy} localVersion={state?.version ?? 0}
+      accountName={accountName} openAccount={openAccount} run={run} tell={setMessage} onCopy={copyAddress}/>
     {(busy || message) && <p className="status" role="status">{busy ? '处理中…' : message}</p>}
   </>;
 }

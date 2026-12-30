@@ -34,12 +34,19 @@ type PagesDeployment struct {
 }
 
 type PagesProject struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Subdomain string          `json:"subdomain"`
-	Branch    string          `json:"production_branch"`
-	Latest    PagesDeployment `json:"latest_deployment"`
-	Canonical PagesDeployment `json:"canonical_deployment"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Subdomain         string          `json:"subdomain"`
+	Branch            string          `json:"production_branch"`
+	Latest            PagesDeployment `json:"latest_deployment"`
+	Canonical         PagesDeployment `json:"canonical_deployment"`
+	DeploymentConfigs struct {
+		Production struct {
+			Services map[string]struct {
+				Service string `json:"service"`
+			} `json:"services"`
+		} `json:"production"`
+	} `json:"deployment_configs"`
 }
 
 func (c *Cloud) pagesBase() string { return "/accounts/" + c.account + "/pages/projects" }
@@ -89,10 +96,14 @@ func decodePagesProject(out envelope, name string) (PagesProject, error) {
 }
 
 func (c *Cloud) DeployPages(ctx context.Context, name, marker, source string) (PagesDeployment, error) {
+	return c.deployPages(ctx, name, marker, source, "")
+}
+
+func (c *Cloud) deployPages(ctx context.Context, name, marker, source, service string) (PagesDeployment, error) {
 	if !IsWorkbenchPagesProject(name) || !pagesMarker.MatchString(marker) || len(source) == 0 || len(source) > 512<<10 {
 		return PagesDeployment{}, errors.New("Pages 部署计划无效")
 	}
-	body, kind, err := pagesUpload(marker, source)
+	body, kind, err := packagePages(marker, source, service)
 	if err != nil {
 		return PagesDeployment{}, err
 	}
@@ -110,10 +121,20 @@ func (c *Cloud) DeployPages(ctx context.Context, name, marker, source string) (P
 // Pages advanced mode uses a Module Worker bundle. All paths are served by
 // that module, so the static asset manifest has no entries.
 func pagesUpload(marker, source string) (io.Reader, string, error) {
+	return packagePages(marker, source, "")
+}
+
+func packagePages(marker, source, service string) (io.Reader, string, error) {
 	var inner bytes.Buffer
 	bundle := multipart.NewWriter(&inner)
+	bindings := []map[string]string{}
+	if service != "" {
+		bindings = append(bindings, map[string]string{
+			"type": "service", "name": SubscriptionServiceBinding, "service": service, "environment": "production",
+		})
+	}
 	metadata, _ := json.Marshal(map[string]any{
-		"main_module": "_worker.js", "compatibility_date": pagesCompatibilityDate, "bindings": []any{},
+		"main_module": "_worker.js", "compatibility_date": pagesCompatibilityDate, "bindings": bindings,
 	})
 	if err := bundle.WriteField("metadata", string(metadata)); err != nil {
 		return nil, "", err

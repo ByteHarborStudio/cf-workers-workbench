@@ -45,6 +45,7 @@ type App struct {
 	operationMu  sync.Mutex
 	liveTest     *liveNodeTest
 	pages        pagesWorkflow
+	provision    subscriptionProvision
 }
 
 // The UI shares a single interaction gate; enforce the same invariant here

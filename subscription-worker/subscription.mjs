@@ -1,5 +1,3 @@
-import {timingSafeEqual} from 'node:crypto';
-
 const adminPath = '/v1/admin/subscription';
 const accessKey = /^[a-f0-9]{64}$/;
 const requestID = /^[a-f0-9]{32}$/;
@@ -29,7 +27,11 @@ function statusOf(state) {
   }), {'Content-Type': 'application/json'});
 }
 
-export async function serveWorker(request, env) {
+function compareKeys(left, right) {
+  return crypto.subtle.timingSafeEqual(left, right);
+}
+
+export async function serveWorker(request, env, timingSafeEqual = compareKeys) {
   const url = new URL(request.url);
   if (url.search || url.protocol !== 'https:') return reply(404);
   if (url.pathname === adminPath) {
@@ -48,9 +50,9 @@ export async function serveWorker(request, env) {
   }
 }
 
-export async function serveSubscription(request, storage) {
+export async function serveSubscription(request, storage, timingSafeEqual = compareKeys) {
   const path = new URL(request.url).pathname;
-  if (path !== adminPath) return serveDownload(request, storage, path);
+  if (path !== adminPath) return serveDownload(request, storage, path, timingSafeEqual);
   if (request.method === 'GET') return statusOf(storage.kv.get('current') ?? empty);
   if (request.method !== 'POST') return reply(405, null, {Allow: 'GET, POST'});
 
@@ -85,7 +87,7 @@ function newKey() {
   return Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function serveDownload(request, storage, path) {
+function serveDownload(request, storage, path, timingSafeEqual) {
   const match = downloadPath.exec(path);
   if (!match) return reply(404);
   const state = storage.kv.get('current') ?? empty;
