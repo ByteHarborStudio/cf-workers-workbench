@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "EXE=%~dp0CFWorkersWorkbench.exe"
+set "EXE=%~dp0Yunxianxia.exe"
 if not exist "%EXE%" (
     echo Extract the complete ZIP before launching the workbench.
     pause

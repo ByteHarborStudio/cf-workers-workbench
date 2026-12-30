@@ -40,13 +40,14 @@ function pagesAPI() {
 type Props = {
   accountId: string;
   active: boolean;
+  onProjectChange?: (name: string) => void;
   openAccount: () => void;
   openSubscriptionDraft: (links: string[]) => void;
   gate: ActionGate;
   busy: boolean;
 };
 
-export default function PagesWorkspace({accountId, active, openAccount, openSubscriptionDraft, gate, busy}: Props) {
+export default function PagesWorkspace({accountId, active, onProjectChange, openAccount, openSubscriptionDraft, gate, busy}: Props) {
   const [view, setView] = useState<PagesView>();
   const [acceptedPlan, setAcceptedPlan] = useState('');
   const [executing, setExecuting] = useState(false);
@@ -127,16 +128,37 @@ export default function PagesWorkspace({accountId, active, openAccount, openSubs
   const ready = view?.stage === 'planned';
   const accepted = !!view?.plan && acceptedPlan === view.plan;
   const subscription = view?.subscription;
+  const projectName = view?.project || '';
+
+  useEffect(() => onProjectChange?.(projectName), [onProjectChange, projectName]);
+
+  const report = subscription && <section className="verified-routes">
+    <h2>{view.stage === 'complete' ? '线路实测完成' : '通过实测的节点'}</h2>
+    {view.report && <p>{view.report.routes.length} / {view.report.tested} 条通过</p>}
+    <p>第 {subscription.version} 版 · {subscription.count} 条节点{view.verified_at && ` · ${new Date(view.verified_at).toLocaleString()}`}</p>
+    <div className="actions">
+      {view.stage === 'complete' && <button disabled={running}
+        onClick={() => void useVerifiedSubscription(subscription.version)}>使用通过线路</button>}
+      <button className="secondary-button" disabled={running} onClick={() =>
+        void run(() => copy(subscription.auto_url, '已复制本机订阅地址。'))}>复制本机订阅地址</button>
+    </div>
+    {view.deployment && <details className="workflow-details">
+      <summary>查看节点凭据</summary>
+      <button className="secondary-button" disabled={running}
+        onClick={() => void run(async api => copy(await api.PagesNodeUUID(), '已复制节点 UUID，请私下保存。'))}>复制节点 UUID</button>
+    </details>}
+  </section>;
 
   return <>
-    <h1>部署节点</h1>
+    <h1>{projectName || '部署节点'}</h1>
     {!accountId ? <section>
       <h2>部署 Pages 节点</h2>
       <p>连接 Cloudflare 账户后，工作台会部署节点并实测线路。令牌需要 Pages 编辑权限。</p>
       <button onClick={openAccount} disabled={busy}>连接 Cloudflare 账户</button>
     </section> : <>
+      {view?.stage === 'complete' && report}
       <section>
-        <h2>Pages 节点</h2>
+        <h2>{projectName ? '部署与版本' : 'Pages 节点'}</h2>
         <div className="actions">
           <button className={view?.project ? 'secondary-button' : undefined} disabled={running} onClick={() => void run(async api => {
             setAcceptedPlan('');
@@ -164,21 +186,7 @@ export default function PagesWorkspace({accountId, active, openAccount, openSubs
         </div>}
         {!view?.project && failure && <p className="pages-error" role="alert">{failure}</p>}
       </section>
-      {subscription && <section>
-        <h2>通过实测的节点</h2>
-        <p>第 {subscription.version} 版 · {subscription.count} 条节点{view.verified_at && ` · ${new Date(view.verified_at).toLocaleString()}`}</p>
-        <div className="actions">
-          {view.stage === 'complete' && <button disabled={running}
-            onClick={() => void useVerifiedSubscription(subscription.version)}>使用通过线路</button>}
-          <button className="secondary-button" disabled={running} onClick={() =>
-            void run(() => copy(subscription.auto_url, '已复制本机订阅地址。'))}>复制本机订阅地址</button>
-        </div>
-        {view?.deployment && <details className="workflow-details">
-          <summary>查看节点凭据</summary>
-          <button className="secondary-button" disabled={running}
-            onClick={() => void run(async api => copy(await api.PagesNodeUUID(), '已复制节点 UUID，请私下保存。'))}>复制节点 UUID</button>
-        </details>}
-      </section>}
+      {view?.stage !== 'complete' && report}
       {view?.report && <section>
         <details className="workflow-details">
           <summary>线路实测 · {view.report.routes.length} / {view.report.tested} 条通过</summary>

@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/webhuage-debug/cf-workers-workbench/internal/draft"
@@ -31,6 +32,9 @@ import (
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed frontend/public/brand/yunxianxia.png
+var appIcon []byte
 
 type App struct {
 	service      *workbench.Service
@@ -601,9 +605,9 @@ func run(live *liveNodeTest) error {
 		defer app.pages.mu.Unlock()
 		app.pages.closeSubscription()
 	}()
-	title := "Workers 工作台 · v1.0.1"
+	title := "云线匣 · v" + softwareVersion()
 	if live != nil {
-		title = "Workers 工作台 · 节点现场实测"
+		title = "云线匣 · 节点现场实测"
 	}
 	return wails.Run(&options.App{
 		Title: title,
@@ -611,6 +615,7 @@ func run(live *liveNodeTest) error {
 		BackgroundColour: &options.RGBA{R: 244, G: 247, B: 250, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
 		Windows:          &windows.Options{Theme: windows.Light, WebviewUserDataPath: filepath.Join(data, "webview")},
+		Linux:            &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		OnStartup: func(ui context.Context) {
 			app.ui = ui
 			app.service.SetExpirationHandler(func(revision uint64) { runtime.EventsEmit(ui, "workbench:auth-expired", revision) })

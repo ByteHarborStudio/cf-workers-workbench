@@ -6,3 +6,4 @@ toolchain/
 build/
 *.exe
 *.sqlite*
+/yunxianxia-res_windows_amd64.syso

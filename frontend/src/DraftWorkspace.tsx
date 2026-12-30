@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import PublishPane from './PublishPane';
 import NodeConfigPane from './NodeConfigPane';
 import RegionalBatchPane from './RegionalBatchPane';
@@ -29,9 +30,9 @@ function nodeLabel(draft:Summary){
   return `${draft.name} · 第 ${draft.revision} 版 · ${draft.worker??`草稿 ${draft.id.slice(0,8)}`}`;
 }
 
-type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean;onAddToSubscription?:(links:string[])=>void;openSubscriptions?:()=>void};
+type Props={active:boolean;nodeMode?:boolean;accountId:string;accountName:string;openAccount:()=>void;gate:ActionGate;busy:boolean;onAddToSubscription?:(links:string[])=>void;openSubscriptions?:()=>void;projectListTarget?:HTMLDivElement|null;openNodeWorkspace?:()=>void};
 
-export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy,onAddToSubscription,openSubscriptions}:Props){
+export default function DraftWorkspace({active,nodeMode=false,accountId,accountName,openAccount,gate,busy,onAddToSubscription,openSubscriptions,projectListTarget,openNodeWorkspace}:Props){
 const [draft,setDraft]=useState<Draft>(fresh),[list,setList]=useState<Summary[]>([]),[chosen,setChosen]=useState(''),[dirty,setDirty]=useState(false),[message,setMessage]=useState('新建或打开本地 Worker 草稿。'),[runtimePath,setRuntimePath]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plan,setPlan]=useState<Plan|null>(null);
 const accountRef=useRef(accountId);accountRef.current=accountId;
 const editable=!busy,saved=!!draft.id&&!dirty;
@@ -76,6 +77,30 @@ async function removeNode(target:Summary){
   else setChosen(draft.id);
   setMessage('本地节点已移到「已删除节点」。');
 }
+function openNode(id:string){
+  openNodeWorkspace?.();
+  void run(async()=>{
+    loaded(await backend().GetDraft(id));
+    setMessage('节点草稿已打开。');
+  });
+}
+const projectList = projectListTarget && createPortal(<div className="worker-project-list">
+  {list.filter(item=>item.is_node).map(item=><div className="worker-index-row" key={item.id}>
+    <button type="button" className="secondary-button index-item" disabled={busy||dirty} onClick={()=>openNode(item.id)}
+      aria-current={draft.id===item.id?'page':undefined}>
+      {item.name}<small className="sub">{item.worker?'Workers 节点':'Workers 草稿'} · 第 {item.revision} 版</small>
+    </button>
+    <details>
+      <summary aria-label={`${item.name}的更多操作`}>⋯</summary>
+      <button type="button" className="secondary-button" disabled={busy||dirty} onClick={event=>{
+        const menu=event.currentTarget.closest('details');
+        if(menu)menu.open=false;
+        openNodeWorkspace?.();
+        setRemoval(item);
+      }}>删除本地节点</button>
+    </details>
+  </div>)}
+</div>,projectListTarget);
 const editor=<>
   <div className="draft-fields"><label>Worker 名称<input value={draft.name} disabled={!editable} onChange={e=>edit('name',e.target.value)} /></label><label>兼容日期<input type="date" value={draft.compatibility_date} disabled={!editable} onChange={e=>edit('compatibility_date',e.target.value)} /></label></div>
   <label>入口源码（worker.js）<textarea className="source-editor" spellCheck={false} value={draft.source} disabled={!editable} onChange={e=>edit('source',e.target.value)} /></label>
@@ -130,13 +155,13 @@ function renderPublishPane(){return <PublishPane key={draft.id} draftId={draft.i
   />}:undefined} />;}
 const draftToolbar=
 <section className={nodeMode?'workspace-picker':undefined}><div className="actions draft-toolbar">
-  <select aria-label={nodeMode?'打开节点草稿':'打开本地草稿'} value={chosen} disabled={busy||dirty} onChange={e=>{setChosen(e.target.value);setRemoval(null)}}>
+  {(!nodeMode||!projectListTarget)&&<><select aria-label={nodeMode?'打开节点草稿':'打开本地草稿'} value={chosen} disabled={busy||dirty} onChange={e=>{setChosen(e.target.value);setRemoval(null)}}>
     <option value="">{nodeMode?'选择已保存的节点':'选择已保存草稿'}</option>
     {list.filter(item=>item.is_node===nodeMode).map(d=><option key={d.id} value={d.id}>{nodeMode?nodeLabel(d):`${d.name} · 第 ${d.revision} 版`}</option>)}
   </select>
   <button className="secondary-button" disabled={busy||dirty||!chosen} onClick={()=>run(async()=>{loaded(await backend().GetDraft(chosen));setMessage(nodeMode?'节点草稿已打开。':'本地草稿已打开。')})}>打开</button>
   {nodeMode&&<button className="secondary-button remove-node" disabled={busy||dirty||!selectedNode}
-    onClick={()=>{if(selectedNode)setRemoval(selectedNode)}}>删除本地节点</button>}
+    onClick={()=>{if(selectedNode)setRemoval(selectedNode)}}>删除本地节点</button>}</>}
   {!nodeMode&&<button disabled={busy||dirty} onClick={()=>{loaded(fresh());setMessage('新项目尚未保存。')}}>新建</button>}
   {nodeMode&&
   <button disabled={busy||dirty} onClick={()=>run(async()=>{
@@ -163,7 +188,7 @@ const draftToolbar=
     <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
       await backend().RestoreNodeDraft(item.id);
       setRemoved(items=>items.filter(row=>row.id!==item.id));
-      setMessage('节点已恢复到下拉列表。');
+      setMessage('节点已恢复到项目列表。');
       await refresh();
     })}>恢复</button>
   </div>)}
@@ -182,7 +207,7 @@ const tools=<>
 {plan&&<div className="result"><dl className="details"><dt>发布目标</dt><dd>{plan.name}</dd><dt>账户 ID</dt><dd>{plan.account}</dd><dt>操作</dt><dd>{plan.operation==='create'?'新建':plan.operation==='update'?'更新':'目标状态未知'}</dd><dt>本地版本</dt><dd>{plan.revision} · {plan.source_bytes} 字节</dd><dt>源码 SHA256</dt><dd>{plan.source_sha256}</dd><dt>当前部署</dt><dd>{plan.deployment?.id??'无或未确认'}</dd><dt>有效期</dt><dd>{new Date(plan.expires).toLocaleString()}</dd></dl>{plan.deployment?.versions.map(v=><p key={v.id}>版本 {v.id} · {v.percentage??'未知'}%</p>)}<strong>发布条件尚未满足</strong><ul>{plan.blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
 </section>
 </>;
-return <div key={nodeMode?draft.id||'node-empty':'local-drafts'}>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'节点工作区':'本地项目'}</h1>
+return <>{projectList}<div key={nodeMode?draft.id||'node-empty':'local-drafts'}>{(!nodeMode||!isNode)&&<div className="page-intro"><h1>{nodeMode?'Workers 节点':'本地项目'}</h1>
 {nodeMode&&<p>{draft.id?`当前草稿 · ${draft.name} · 第 ${draft.revision} 版`:'打开已保存的节点，或新建节点开始部署。'}</p>}</div>
 }
 {(!nodeMode||!isNode)&&draftToolbar}
@@ -191,5 +216,5 @@ return <div key={nodeMode?draft.id||'node-empty':'local-drafts'}>{(!nodeMode||!i
   <section><h2>Worker 源码与兼容日期</h2>{editor}</section>
   {tools}
 </details></>:<>{tools}{renderPublishPane()}{messageBox}</>}
-</div>;
+</div></>;
 }

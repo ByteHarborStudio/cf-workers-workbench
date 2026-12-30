@@ -47,8 +47,10 @@ jobs:
           set -euo pipefail
           test "$(go env GOOS)/$(go env GOARCH)" = "$BUILD_TARGET"
           version="$(node -p 'require("./wails.json").info.productVersion')"
+          app="$(node -p 'require("./wails.json").outputfilename')"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
-          echo "PACKAGE_NAME=CFWorkersWorkbench-$version-${{ matrix.artifact }}" >> "$GITHUB_ENV"
+          echo "APP_NAME=$app" >> "$GITHUB_ENV"
+          echo "PACKAGE_NAME=$app-$version-${{ matrix.artifact }}" >> "$GITHUB_ENV"
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
@@ -79,12 +81,14 @@ jobs:
           export CGO_ENABLED=1
           go test -mod=readonly "$@" ./...
           node --test subscription-worker/subscription.test.mjs
+          mkdir -p build
+          cp frontend/public/brand/yunxianxia.png build/appicon.png
           go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$BUILD_TARGET" "$@"
           mkdir -p artifacts
           if [[ "$RUNNER_OS" == 'macOS' ]]; then
-            ditto -c -k --keepParent build/bin/CFWorkersWorkbench.app "artifacts/$PACKAGE_NAME.zip"
+            ditto -c -k --keepParent "build/bin/$APP_NAME.app" "artifacts/$PACKAGE_NAME.zip"
           else
-            tar -C build/bin -czf "artifacts/$PACKAGE_NAME.tar.gz" CFWorkersWorkbench
+            tar -C build/bin -czf "artifacts/$PACKAGE_NAME.tar.gz" "$APP_NAME"
           fi
       - name: Launch the packaged macOS or Linux application
         if: runner.os != 'Windows'
@@ -95,11 +99,11 @@ jobs:
           set --
           if [[ "$RUNNER_OS" == macOS ]]; then
             ditto -x -k "artifacts/$PACKAGE_NAME.zip" "$test_dir"
-            app="$test_dir/CFWorkersWorkbench.app/Contents/MacOS/CFWorkersWorkbench"
+            app="$test_dir/$APP_NAME.app/Contents/MacOS/$APP_NAME"
             lipo "$app" -verify_arch "$(uname -m)"
           else
             tar -xzf "artifacts/$PACKAGE_NAME.tar.gz" -C "$test_dir"
-            app="$test_dir/CFWorkersWorkbench"
+            app="$test_dir/$APP_NAME"
             file "$app" | grep -F "$(go env GOARCH | sed -e 's/^amd64$/x86-64/' -e 's/^arm64$/aarch64/')"
             set -- xvfb-run -a
           fi

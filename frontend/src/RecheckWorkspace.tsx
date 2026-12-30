@@ -65,9 +65,9 @@ function errorText(error: unknown) {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : '无法读取线路复测状态。';
 }
 
-type Props = {gate: ActionGate; busy: boolean; openSubscriptions: () => void};
+type Props = {gate: ActionGate; busy: boolean; openSubscriptions: () => void; openPreferences?: () => void; settingsOnly?: boolean};
 
-export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props) {
+export default function RecheckWorkspace({gate, busy, openSubscriptions, openPreferences, settingsOnly = false}: Props) {
   const [status, setStatus] = useState<Status>();
   const [intervalChoice, setIntervalChoice] = useState<number | null>(null);
   const [selection, setSelection] = useState<number | null>(null);
@@ -111,7 +111,7 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
 
   useEffect(() => {
     setDetailError('');
-    if (!roundID) return;
+    if (!roundID || settingsOnly) return;
     let current = true;
     void (async () => {
       try {
@@ -122,7 +122,7 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
       }
     })();
     return () => {current = false;};
-  }, [roundID]);
+  }, [roundID, settingsOnly]);
 
   async function run(operation: () => Promise<void>) {
     const release = gate.acquire();
@@ -140,15 +140,15 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
 
   return <>
     <div className="page-intro">
-      <h1>线路复测</h1>
-      <p>检测当前已发布的本机订阅。定时任务在工作台运行期间执行，历史保留最近 100 轮。</p>
+      <h1>{settingsOnly ? '复测与订阅' : '线路复测'}</h1>
+      {!settingsOnly && <p>检测当前已发布的本机订阅。定时任务在工作台运行期间执行，历史保留最近 100 轮。</p>}
     </div>
     <section>
-      <h2>复测设置</h2>
+      <h2>{settingsOnly ? '定时复测' : '当前订阅'}</h2>
       {status?.version ? <p>本机第 {status.version} 版 · 可尝试复测 {status.eligible} / {status.count} 条</p>
         : status && <p>发布本机订阅后，就可以复测已保存的节点。</p>}
       <div className="actions recheck-controls">
-        <div className="recheck-interval">
+        {settingsOnly ? <><div className="recheck-interval">
           <label htmlFor="recheck-interval">定时复测</label>
           <select id="recheck-interval" disabled={busy || !status} value={interval} onChange={event => setIntervalChoice(Number(event.target.value))}>
             {intervals.map(([minutes, label]) => <option key={minutes} value={minutes}>{label}</option>)}
@@ -157,11 +157,13 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
         <button className="secondary-button" disabled={busy || !status || interval === status.interval_minutes} onClick={() => void run(async () => {
           await backend().ConfigureSubscriptionRecheck(interval);
           setIntervalChoice(null);
-        })}>保存间隔</button>
+        })}>保存间隔</button></> : <>
         <button disabled={busy || status?.running || status?.download?.running || !status?.eligible} onClick={() => void run(async () => {
           await backend().StartSubscriptionRecheck();
         })}>立即复测</button>
         {!status?.version && <button className="secondary-button" disabled={busy} onClick={openSubscriptions}>打开节点订阅</button>}
+        {openPreferences && <button className="secondary-button" disabled={busy} onClick={openPreferences}>定时复测设置</button>}
+        </>}
       </div>
       {status?.running && <p role="status">正在复测本机第 {status.running_version} 版。</p>}
       {status?.interval_minutes && !status.running && status.next_at > 0 ?
@@ -169,7 +171,7 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
       {status?.notice && <p role="status">{status.notice}</p>}
       {(message || readError) && <p className="status" role="status">{message || readError}</p>}
     </section>
-    <SustainedDownloadPane state={status?.download} busy={busy} rechecking={status?.running ?? false}
+    {!settingsOnly && <><SustainedDownloadPane state={status?.download} busy={busy} rechecking={status?.running ?? false}
       start={(position, source) => void run(async () => {
         if (status) await backend().StartSubscriptionDownload(status.version, position, source);
       })} cancel={() => void run(async () => {
@@ -202,6 +204,6 @@ export default function RecheckWorkspace({gate, busy, openSubscriptions}: Props)
           </table>
         </div>}
       </> : status && <p>还没有复测记录。</p>}
-    </section>
+    </section></>}
   </>;
 }

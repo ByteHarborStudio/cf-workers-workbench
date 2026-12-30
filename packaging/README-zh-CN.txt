@@ -1,7 +1,7 @@
-CF Workers Workbench 1.0.1 · Windows x64
+云线匣 1.0.2 · Windows x64
 
 1. 将完整 ZIP 解压到可写目录。系统需要 Microsoft Edge WebView2 Runtime。
-2. 双击 CFWorkersWorkbench.exe。普通启动沿用 R05.1 的用户数据目录
+2. 双击 Yunxianxia.exe。普通启动沿用原版工作台的用户数据目录
    %APPDATA%\CFWorkersWorkbench-R05.1-Test，可以继续使用已有普通模式草稿。
 3. 如需随解压目录保存数据，双击 Start-Portable.cmd。它使用本目录下的 data 文件夹。
    R05.1 便携模式创建的数据仍在旧目录中。需要继承时先退出两版，再将旧 build\portable-data

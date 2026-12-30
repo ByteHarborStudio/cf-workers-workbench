@@ -9,7 +9,8 @@ $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $project = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wails.json') -Raw | ConvertFrom-Json
 $version = $project.info.productVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version in wails.json.' }
-$archive = Join-Path $output "CFWorkersWorkbench-$version-win-x64.zip"
+$appName = $project.outputfilename
+$archive = Join-Path $output "$appName-$version-win-x64.zip"
 if (Test-Path -LiteralPath $archive) { throw "Package already exists: $archive" }
 
 $target = go.exe env GOOS GOARCH
@@ -20,7 +21,7 @@ if ($LASTEXITCODE -ne 0 -or ($target -join '/') -ne 'windows/amd64') {
 
 $stage = Join-Path $PSScriptRoot ('build\package\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-$exeName = 'CFWorkersWorkbench.exe'
+$exeName = $appName + '.exe'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "build\bin\$exeName") -Destination $stage
 $files = 'Start-Portable.cmd', 'Check-Cloudflare-Network.cmd', 'README-zh-CN.txt'
 foreach ($file in $files) {

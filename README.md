@@ -1,10 +1,10 @@
-# CF Workers Workbench
+# 云线匣
 
 面向个人 Cloudflare 账户的桌面工作台。用可视化界面部署 Pages 或 Workers 节点，实测线路，再把通过的线路发布成可跨设备刷新的订阅。
 
 [下载最新版](https://github.com/webhuage-debug/cf-workers-workbench/releases/latest) · [反馈问题](https://github.com/webhuage-debug/cf-workers-workbench/issues)
 
-![CF Workers Workbench v1.0.0 的节点订阅页面，使用演示账户和演示数据](docs/images/subscriptions-v1.0.0.png)
+![云线匣的三栏节点工作区，使用演示账户和演示数据](docs/images/node-workspace-yunxianxia.png)
 
 ## 核心优势
 
@@ -16,12 +16,14 @@
 
 ## 快速上手
 
-1. 从发布页下载对应系统和处理器的包。Windows x64 解压后运行 `CFWorkersWorkbench.exe`，需要 Microsoft Edge WebView2 Runtime。macOS 解压后打开 `CFWorkersWorkbench.app`。Linux 解压后运行 `CFWorkersWorkbench`，需要 GTK 3 和 WebKitGTK 4.1。
-2. 打开「部署节点」，连接 Cloudflare 账户。Pages 部署需要所选账户的 Pages 编辑权限。新建 Pages 节点，确认计划并开始部署和实测。
+1. 从发布页下载对应系统和处理器的包。Windows x64 解压后运行 `Yunxianxia.exe`，需要 Microsoft Edge WebView2 Runtime。macOS 解压后打开 `Yunxianxia.app`。Linux 解压后运行 `Yunxianxia`，需要 GTK 3 和 WebKitGTK 4.1。
+2. 打开左栏「节点」，连接 Cloudflare 账户。Pages 部署需要所选账户的 Pages 编辑权限。新建 Pages 节点，确认计划并开始部署和实测。
 3. 点击「使用通过线路」，预览并发布本机订阅。只在当前电脑测试时，展开「仅本机使用」复制对应地址。
 4. 想在其他设备使用时，点「开通并发布订阅」，然后把 HTTPS 地址导入客户端并刷新。开通需要 Pages 与 Workers Scripts 编辑权限。在「订阅服务信息」里保存服务地址和管理密钥。
 
-独立 Workers、自定义域名和批量导出位于「工具 → Workers 节点管理」。线路复测位于顶部导航。
+在「节点」选择 Workers 项目，可管理自定义域名和批量导出。点左栏「复测」可立即检测线路并查看历史。账号授权、定时复测、诊断和软件更新都可以从左下角「设置」进入。
+
+从「设置 → 软件更新」检查 GitHub 正式版。发现更新后可下载对应系统和处理器的包，应用会校验下载结果。退出当前程序后，解压并打开新版。便携模式使用程序旁边的数据文件夹，请在替换程序时一并保留该文件夹。
 
 ## 支持范围
 

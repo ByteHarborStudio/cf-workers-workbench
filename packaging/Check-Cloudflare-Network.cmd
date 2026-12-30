@@ -1,12 +1,12 @@
 @echo off
 setlocal
-set "EXE=%~dp0CFWorkersWorkbench.exe"
+set "EXE=%~dp0Yunxianxia.exe"
 if not exist "%EXE%" (
     echo Extract the complete ZIP before running the network check.
     if /i not "%~1"=="--no-pause" pause
     exit /b 2
 )
-set "REPORT=%TEMP%\CFWorkersWorkbench-Network-%RANDOM%-%RANDOM%.json"
+set "REPORT=%TEMP%\Yunxianxia-Network-%RANDOM%-%RANDOM%.json"
 start "" /wait "%EXE%" --check-cloud "%REPORT%"
 set "RESULT=%ERRORLEVEL%"
 if "%RESULT%"=="0" echo Cloudflare returned an HTTP response. Token status was not checked.

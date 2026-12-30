@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import AppBrand from './AppBrand';
 import {desktopRuntime} from './desktopRuntime';
 
 type LiveRow = {
@@ -91,9 +92,7 @@ export default function LiveNodeTest({view}: {view: Snapshot}) {
   }
   return <>
     <header className="app-header">
-      <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div>
-        <strong>Workers 工作台</strong><small className="sub">节点现场实测</small>
-      </div></div>
+      <AppBrand subtitle="节点现场实测"/>
       <div className="account-pill">{view.preferred?.running ? '优选 IP 实测中' : view.running ? '实测中' : view.ended_at ? '本轮已完成' : '准备测试'}</div>
     </header>
     <div className="shell"><main>
