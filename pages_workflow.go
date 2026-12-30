@@ -37,7 +37,6 @@ type pagesWorkflow struct {
 	scope                  context.Context
 	key                    uuid.UUID
 	source                 string
-	deadline               time.Time
 	createSent, deploySent bool
 	projectID              string
 	sub                    *subscription.Service
@@ -103,7 +102,6 @@ func (a *App) PreparePagesWorkflow() (pagesWorkflowView, error) {
 	p.setScope(ctx)
 	p.key, p.source = uuid.MustParse(credential), source
 	p.createSent, p.deploySent, p.projectID = false, false, ""
-	p.deadline = time.Now().Add(3 * time.Minute)
 	p.view.Plan = "workbench-pages-" + hex.EncodeToString(nonce[6:])
 	p.view.Project, p.view.Endpoint = name, "https://"+name+".pages.dev"
 	p.view.Stage, p.view.Deployment, p.view.Failure, p.view.CanResume = "planned", "", "", false
@@ -140,13 +138,9 @@ func (a *App) ExecutePagesWorkflow(plan string, confirmed bool) (pagesWorkflowVi
 		return pagesWorkflowView{}, err
 	}
 	p := &a.pages
-	p.mu.Lock()
-	if !confirmed || p.scope != scope || plan == "" || plan != p.view.Plan ||
-		(!p.createSent && time.Now().After(p.deadline)) {
-		p.mu.Unlock()
-		return pagesWorkflowView{}, errors.New("请核对当前账户和部署计划并确认执行")
+	if err := p.checkConfirmation(scope, plan, confirmed); err != nil {
+		return pagesWorkflowView{}, err
 	}
-	p.mu.Unlock()
 	p.setRunning()
 	ctx, cancel := context.WithTimeout(scope, 3*time.Minute)
 	defer cancel()
@@ -155,6 +149,23 @@ func (a *App) ExecutePagesWorkflow(plan string, confirmed bool) (pagesWorkflowVi
 		err = p.verifyAndPublish(ctx)
 	}
 	return p.finish(err), nil
+}
+
+// A plan belongs to the current account session. deploy checks the destination
+// again immediately before a write, even if the plan was reviewed earlier.
+func (p *pagesWorkflow) checkConfirmation(scope context.Context, plan string, confirmed bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.scope != scope || scope.Err() != nil:
+		return errors.New("账户授权已变化，请重新连接账户并生成部署计划")
+	case plan == "" || plan != p.view.Plan:
+		return errors.New("部署计划已变化，请核对当前计划后重新确认")
+	case !confirmed:
+		return errors.New("请勾选当前部署计划的确认框后再部署")
+	default:
+		return nil
+	}
 }
 
 // RecheckPagesWorkflow reads a known Workbench Pages project in the authorized

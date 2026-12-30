@@ -13,6 +13,33 @@ type observedPages struct {
 	project publish.PagesProject
 }
 
+func TestPagesConfirmationUsesTheCurrentAccountAndPlan(t *testing.T) {
+	scope, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	workflow := &pagesWorkflow{scope: scope, view: pagesWorkflowView{Plan: "current-plan"}}
+	if err := workflow.checkConfirmation(scope, "current-plan", true); err != nil {
+		t.Fatalf("the current plan was rejected: %v", err)
+	}
+	for _, attempt := range []struct {
+		scope     context.Context
+		plan      string
+		confirmed bool
+	}{
+		{scope, "current-plan", false},
+		{scope, "old-plan", true},
+		{scope, "", true},
+		{context.Background(), "current-plan", true},
+	} {
+		if err := workflow.checkConfirmation(attempt.scope, attempt.plan, attempt.confirmed); err == nil {
+			t.Fatal("accepted a deployment without a matching active confirmation")
+		}
+	}
+	cancel()
+	if err := workflow.checkConfirmation(scope, "current-plan", true); err == nil {
+		t.Fatal("accepted a plan after the account session ended")
+	}
+}
+
 func TestPagesVerifiedDraftUsesCurrentScopedResult(t *testing.T) {
 	scope, cancel := context.WithCancel(context.Background())
 	defer cancel()

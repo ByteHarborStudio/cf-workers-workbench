@@ -175,6 +175,10 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .source-editor { display: block; width: 100%; min-height: 240px; margin-top: 5px; resize: vertical; tab-size: 2; }
 .response-body { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .subscription-editor { min-height: 124px; }
+@media (min-width: 1024px) {
+  .subscription-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+}
+.subscription-pair > section { min-width: 0; }
 .subscription-diff { display: flex; flex-wrap: wrap; gap: 12px; }
 .subscription-diff > div { flex: 1 1 220px; min-width: 0; }
 .subscription-diff h3 { margin: 5px 0; }
@@ -184,6 +188,15 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .subscription-address { display: flex; align-items: end; flex-wrap: wrap; column-gap: 8px; }
 .subscription-address label { flex: 1 1 280px; min-width: 0; }
 .subscription-address button { margin-bottom: 8px; }
+.workflow-details { margin: 8px 0; }
+.workflow-details summary { width: fit-content; padding: 5px 0; cursor: pointer; color: var(--accent-hover); }
+.workflow-details[open] > summary { margin-bottom: 6px; }
+.inline-check { display: flex; align-items: center; gap: 8px; }
+.inline-check > input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; }
+.pages-error { margin: 8px 0 0; color: #9c3539; }
+.subscription-next { margin: 10px 0 14px; }
+.subscription-next button + button, .subscription-preview button + button { margin-inline-start: 8px; }
+.subscription-next [role="alert"] { margin-top: 8px; }
 .recheck-controls { align-items: end; }
 .recheck-interval { min-width: 145px; }
 .recheck-interval label { margin: 0; }
