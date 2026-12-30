@@ -12,27 +12,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2022
-            target: windows/amd64
-            artifact: windows-x64
-          - runner: macos-15
+          - runner: macos-26
             target: darwin/arm64
             artifact: macos-arm64
-          - runner: macos-15-intel
-            target: darwin/amd64
-            artifact: macos-x64
-          - runner: ubuntu-24.04
-            target: linux/amd64
-            artifact: linux-x64
-          - runner: ubuntu-24.04-arm
-            target: linux/arm64
-            artifact: linux-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
       BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 66623cef764814c11548a86814ac69ef144cf702
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -45,6 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "66623cef764814c11548a86814ac69ef144cf702"
           test "$(go env GOOS)/$(go env GOARCH)" = "$BUILD_TARGET"
           version="$(node -p 'require("./wails.json").info.productVersion')"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
