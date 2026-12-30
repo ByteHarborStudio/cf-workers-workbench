@@ -72,14 +72,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tags=()
+          set --
           if [[ "$RUNNER_OS" == 'Linux' ]]; then
-            tags=(-tags webkit2_41)
+            set -- -tags webkit2_41
           fi
           export CGO_ENABLED=1
-          go test -mod=readonly "${tags[@]}" ./...
+          go test -mod=readonly "$@" ./...
           node --test subscription-worker/subscription.test.mjs
-          go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$BUILD_TARGET" "${tags[@]}"
+          go run github.com/wailsapp/wails/v2/cmd/wails@v2.10.2 build -s -skipbindings -trimpath -platform "$BUILD_TARGET" "$@"
           mkdir -p artifacts
           if [[ "$RUNNER_OS" == 'macOS' ]]; then
             ditto -c -k --keepParent build/bin/CFWorkersWorkbench.app "artifacts/$PACKAGE_NAME.zip"
@@ -92,21 +92,21 @@ jobs:
         run: |
           set -euo pipefail
           test_dir="$(mktemp -d)"
+          set --
           if [[ "$RUNNER_OS" == macOS ]]; then
             ditto -x -k "artifacts/$PACKAGE_NAME.zip" "$test_dir"
             app="$test_dir/CFWorkersWorkbench.app/Contents/MacOS/CFWorkersWorkbench"
             lipo -verify_arch "$(uname -m)" "$app"
-            launcher=()
           else
             tar -xzf "artifacts/$PACKAGE_NAME.tar.gz" -C "$test_dir"
             app="$test_dir/CFWorkersWorkbench"
             file "$app" | grep -F "$(go env GOARCH | sed -e 's/^amd64$/x86-64/' -e 's/^arm64$/aarch64/')"
-            launcher=(xvfb-run -a)
+            set -- xvfb-run -a
           fi
           export CFWORKBENCH_DATA_DIR="$test_dir/data"
           # A documentation-only IP makes the existing test mode stop before sending any traffic.
           printf '%s\n' 'trojan://fixture@192.0.2.9:443?type=ws&security=tls&sni=example.test&host=example.test&path=%2Ftrojan#Desktop-smoke' > "$test_dir/fixture.txt"
-          "${launcher[@]}" "$app" --test-subscription "$test_dir/fixture.txt" "$test_dir/result.json" > "$test_dir/launch.log" 2>&1 &
+          "$@" "$app" --test-subscription "$test_dir/fixture.txt" "$test_dir/result.json" > "$test_dir/launch.log" 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           for attempt in {1..60}; do
