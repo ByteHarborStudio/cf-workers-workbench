@@ -96,7 +96,7 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then
             ditto -x -k "artifacts/$PACKAGE_NAME.zip" "$test_dir"
             app="$test_dir/CFWorkersWorkbench.app/Contents/MacOS/CFWorkersWorkbench"
-            lipo -verify_arch "$(uname -m)" "$app"
+            lipo "$app" -verify_arch "$(uname -m)"
           else
             tar -xzf "artifacts/$PACKAGE_NAME.tar.gz" -C "$test_dir"
             app="$test_dir/CFWorkersWorkbench"
