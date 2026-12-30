@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "EXE=%~dp0CFWorkersWorkbench-R05.2-preview.exe"
+set "EXE=%~dp0CFWorkersWorkbench.exe"
 if not exist "%EXE%" (
     echo Extract the complete ZIP before running the network check.
     if /i not "%~1"=="--no-pause" pause

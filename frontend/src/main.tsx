@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {version} from '../package.json';
 import {ActionGate} from './actionGate';
 import {mergeActivity,type ActivityEntry,type PreflightEvent,type PublishEvent} from './activityLog';
 import {connectionLabels,type ConnectionCheck} from './connection';
@@ -127,7 +128,7 @@ function openPagesSubscriptionDraft(links:string[]){
 }
 if(liveTest?.enabled)return <LiveNodeTest view={liveTest}/>;
 return <><header className="app-header">
-  <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div><strong>Workers 工作台</strong><small className="sub">Cloudflare · R05.2 预览版</small></div></div>
+  <div className="app-brand"><span className="brand-mark" aria-hidden="true">W</span><div><strong>Workers 工作台</strong><small className="sub">Cloudflare · v{version}</small></div></div>
   <div className="header-tools">
     <div className="account-pill" data-connected={!!session.account}><span className="account-dot" aria-hidden="true"/>{session.account?.name??'未连接账户'}</div>
     <aside className="sidebar" aria-label="工作台导航">

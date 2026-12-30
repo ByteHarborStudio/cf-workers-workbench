@@ -601,7 +601,7 @@ func run(live *liveNodeTest) error {
 		defer app.pages.mu.Unlock()
 		app.pages.closeSubscription()
 	}()
-	title := "Workers 工作台 - R05.2 B 版浅色 · 节点管理"
+	title := "Workers 工作台 · v1.0.0"
 	if live != nil {
 		title = "Workers 工作台 · 节点现场实测"
 	}

@@ -1,7 +1,7 @@
-CF Workers Workbench R05.2 · Windows x64 预览版
+CF Workers Workbench 1.0.0 · Windows x64
 
 1. 将完整 ZIP 解压到可写目录。系统需要 Microsoft Edge WebView2 Runtime。
-2. 双击 CFWorkersWorkbench-R05.2-preview.exe。普通启动沿用 R05.1 的用户数据目录
+2. 双击 CFWorkersWorkbench.exe。普通启动沿用 R05.1 的用户数据目录
    %APPDATA%\CFWorkersWorkbench-R05.1-Test，可以继续使用已有普通模式草稿。
 3. 如需随解压目录保存数据，双击 Start-Portable.cmd。它使用本目录下的 data 文件夹。
    R05.1 便携模式创建的数据仍在旧目录中。需要继承时先退出两版，再将旧 build\portable-data
@@ -65,4 +65,4 @@ Workers Scripts 编辑权限。工作台验证公网入口后发布当前本机�
 已有可用的云端订阅地址后，可在“跨设备订阅”中启用自动更新。每轮定时复测通过的线路
 会更新同一个 HTTPS 订阅地址。整轮没有通过线路时沿用之前的云端版本。每轮的云端结果
 可在线路复测历史查看。自动更新授权只在本次运行期间有效。
-SHA256SUMS.txt 内有本包 EXE 的 SHA-256。当前 EXE 为未签名预览版。
+SHA256SUMS.txt 内有本包 EXE 的 SHA-256。此 Windows 程序尚未进行代码签名。

@@ -1,4 +1,4 @@
-name: Build desktop previews
+name: Build desktop packages
 
 on:
   workflow_dispatch:
@@ -30,9 +30,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       BUILD_TARGET: ${{ matrix.target }}
-      PACKAGE_NAME: CFWorkersWorkbench-R05.2-preview-${{ matrix.artifact }}
     steps:
       - uses: actions/checkout@v4
+      - name: Read package version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath wails.json -Raw | ConvertFrom-Json).info.productVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid desktop version.' }
+          "PACKAGE_NAME=CFWorkersWorkbench-$version-${{ matrix.artifact }}" >> $env:GITHUB_ENV
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -59,7 +64,6 @@ jobs:
           go mod download
           if ($LASTEXITCODE -ne 0) { throw 'Go dependencies are unavailable' }
           ./Package-Preview.ps1 -OutputDirectory artifacts -Offline
-          Rename-Item -LiteralPath artifacts/CFWorkersWorkbench-R05.2-preview-win-x64.zip -NewName "$env:PACKAGE_NAME.zip"
       - name: Build and package macOS and Linux
         if: runner.os != 'Windows'
         shell: bash

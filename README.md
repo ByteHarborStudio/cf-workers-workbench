@@ -1,44 +1,47 @@
-# CF Workers Workbench R05.2 — Windows packaging preview
+# CF Workers Workbench
 
-## Workers node and desktop targets
+面向个人 Cloudflare 账户的桌面工作台。用可视化界面部署 Pages 或 Workers 节点，实测线路，再把通过的线路发布成可跨设备刷新的订阅。
 
-- The Node Workspace separates deployment, endpoint setup, IP checks, and batch node export. You can add both protocol links for the current verified endpoint to the subscription draft at once. Node Subscriptions previews and serves the accumulated list independently.
-- In the Node Workspace, create a Workers node draft, keep its generated UUID private, and publish it using the isolated release workflow. The node workspace shows deployment status, public address checks, and client configuration. Once the verified Worker has an enabled `workers.dev` address, export VLESS or Trojan links for v2rayN, a Clash Meta / Mihomo YAML profile, or a per-protocol sing-box JSON configuration. The sing-box profile uses a loopback mixed proxy without setting the system proxy. Both protocols carry TCP over WebSocket with TLS. Verifying the ordinary HTTPS URL is a separate check from carrying client traffic.
-- In Node Subscriptions, paste v2rayN links or add them from the Node Workspace. Preview additions and removals, then publish a Base64 subscription at a loopback address. Lists composed entirely of supported VLESS and Trojan WebSocket/TLS links also get a Mihomo YAML profile and a sing-box JSON profile, each with its own address. Updates and rollback apply to all formats. The published and previous versions are saved in `subscriptions.sqlite` in the desktop data folder. Open Node Subscriptions after a restart to start a fresh loopback address.
-- Create a subscription service from the desktop using a Cloudflare Pages entry point and a Worker for durable storage, or connect an existing service. Publish the saved local version to a persistent HTTPS address. See [the cloud deployment guide](subscription-worker/README-zh-CN.md).
-- Tools → Line Recheck tests the published local subscription manually or every 15, 30, 60 or 120 minutes while the workbench is running. It records up to 100 rounds in `recheck.sqlite` and shows the success rate, median successful request time and consecutive failures across up to 30 rounds of the same version. Unsupported transports are skipped.
-- Line Recheck also offers a manual sustained download through one selected TLS WebSocket node. Use a permitted public HTTPS file that the node can reach. Each run stops after 30 seconds or 128 MiB, and records five-second throughput segments and the reason it ended. The latest 30 measurements are kept separately from scheduled rechecks.
-- With an active HTTPS subscription, enable automatic updates in Cross-device Subscription. Completed scheduled checks can publish the passing lines at the existing address. A round with zero passing lines keeps the current cloud revision. The recheck history records publication outcomes. Automatic authorization lasts for the desktop session.
-- For an enabled and verified Workers node, Line Check measures DNS, TCP, certificate-verified TLS, and each protocol's WebSocket upgrade on up to eight DNS-returned public addresses. It connects directly from the current machine and prioritizes successful upgrades. A client traffic test is still needed to verify the proxy data path.
-- A published node can use a dedicated custom subdomain. The workspace checks the active Cloudflare zone, any existing binding and DNS records before confirming an attach. Re-checking an already bound hostname lets you select it for HTTPS checks, Line Check, and client exports. The token needs Workers Scripts Write plus Zone Read and DNS Read for the target zone.
-- The manually dispatched desktop workflow packages Windows x64, macOS Intel and Apple Silicon, and Linux x64 and ARM64 on native runners. Use the corresponding workflow artifact. Linux previews depend on GTK 3 and WebKitGTK 4.1. macOS and Windows previews require platform signing before standard signed distribution.
-- Locally, use `npm ci` and `npm run build` in `frontend`, then run `wails build -s -skipbindings` on the target machine with Wails v2.10.2. Add `-tags webkit2_41` to the Linux build when using WebKitGTK 4.1. Windows packaging also has the script below.
+[下载 Windows x64](https://github.com/webhuage-debug/cf-workers-workbench/releases/download/v1.0.0/CFWorkersWorkbench-1.0.0-win-x64.zip) · [查看 v1.0.0 发布说明](https://github.com/webhuage-debug/cf-workers-workbench/releases/tag/v1.0.0) · [反馈问题](https://github.com/webhuage-debug/cf-workers-workbench/issues)
 
-## R05.2 packaging
+![CF Workers Workbench v1.0.0 的节点订阅页面，使用演示账户和演示数据](docs/images/subscriptions-v1.0.0.png)
 
-- Run `Package-Preview.ps1 -OutputDirectory <directory>` on Windows x64 to build, test and create the portable release ZIP. `-Offline` uses existing dependencies, and `-WorkerdPath <absolute path>` enables real local runtime tests.
-- Launch `CFWorkersWorkbench-R05.2-preview.exe` from the extracted ZIP. Normal launches preserve the R05.1 per-user data directory. `Start-Portable.cmd` instead stores data under `data` beside the executable.
-- `Check-Cloudflare-Network.cmd` runs the compiled application's token-free HTTPS diagnostic even if WebView2 cannot render. The equivalent CLI is `--check-cloud <new absolute report path>`. Exit codes are 0 for an HTTP response, 1 for a connection failure, and 2 for an argument or report error. An HTTP response only establishes reachability.
-- Local preview generates the native Cap'n Proto configuration required by `workerd serve`. A draft keeps its saved compatibility date. If the installed runtime is too old for that date, preview reports the newest date it supports.
-- The preview ZIP contains the executable, launch and diagnostic scripts, a Chinese quick-start guide, the deployable subscription Worker and the EXE SHA-256. It requires WebView2. Optional workerd is installed separately.
+## 核心优势
 
-## R05.1 baseline scope and changes
-- Retains the R05 lightweight Windows desktop: embedded React frontend, Go + pure-Go SQLite, optional official workerd, no Rust/Node runtime or extra management server. Windows WebView2 remains required.
-- Single shared frontend operation gate across account, drafts, release and diagnostics; synchronous exclusion closes the double-click/rerender gap. Disable navigation, source edits, account and publication controls during active operations. Backend binding independently rejects concurrent account switch/disconnect, draft save, prepare/execute/reconcile and local check. The existing release SQLite interprocess guard still applies. An external application instance may edit a draft independently; publication uses the exact explicitly confirmed saved revision/hash snapshot, not live editor content.
-- Account-scoped persistent release state transitions now appear automatically in the task log; no tokens or source are exposed. KV also auto-loads on navigation. Superseded async publish-state reads do not overwrite newer action results; changing the draft's saved state clears typed confirmation and consent.
-- New token-free read-only Cloudflare network diagnostic. Reports a bounded DNS/TLS/connection/timeout/HTTPS-response classification; HTTP response (including 401) is network-only and not proof of authorization. Sends no Authorization header and does not follow redirects. No resource writes.
-- R05 isolated release implementation remains experimental: only a generated `workbench-test-<random>` resource can be created, and only locally tracked isolated Workers can be updated/rolled back. Initial creation rechecks collision and sends If-None-Match: * to official create/update endpoint; Cloudflare conditional-header enforcement is unverified. Never assume atomic create-only. No production Worker writes, automatic deletion, additional bindings, public HTTP health verification, or automatic retries for uncertain writes. Explicit typed confirmation and separate cost/permission acknowledgment required.
+- **部署到订阅，一条流程走完。** 界面会显示待部署的项目和进度。Pages 节点通过实测后，点「使用通过线路」就能预览订阅变更。
+- **按真实连接筛选。** 工作台检查候选 IP、TLS 和 WebSocket，并使用节点发起代理请求。在线路复测页面，还能查看历史和对单条线路做持续下载测速。
+- **一个 HTTPS 地址，跨设备刷新。** 可按客户端导出 v2rayN、Clash Meta / Mihomo 和 sing-box 格式。关闭工作台后，云端仍可提供已发布的版本。
+- **复测后更新原订阅。** 工作台运行时可定期复测，并发布本轮通过的线路。整轮连接失败时，保留上一次成功发布的版本。
+- **在自己的 Cloudflare 账户部署。** 工作台在创建或发布前显示目标，支持本机订阅预览和回退。账号 API Token 仅用于当前会话。
 
-## Build and run
-- Run Build-Dev.ps1 with Go/npm; existing dependencies support -Offline and optional -WorkerdPath with official workerd absolute path. Build script includes frontend interaction unit tests, TypeScript/Vite and Go test suite.
-- `Build-Dev.ps1` writes `build/bin/CFWorkersWorkbench-R05.2-preview.exe`. The legacy `Start-R05.1-Test.cmd` targets the previously built R05.1 binary. Use `Start-Portable.cmd` from the new ZIP to launch R05.2 in portable mode.
-- `--self-test <absolute workerd path> <new report file path>` invokes the actual compiled Go methods without requiring native desktop rendering. Network reachability is reported separately from local self-test success.
+## 快速上手
 
-## R05.1 baseline verified 2026-12-24
-- TypeScript/Vite build passed. 24 top-level Go tests (6 existing recovery subtests) and 2 frontend ActionGate unit tests passed. New cases cover binding-level concurrency exclusion, persistent account-scoped release events, token-free connection check and sanitized error categorization. REST control-plane tests remain simulated.
-- Actual final Windows EXE self-test: exit 0, invalid token/read/publish/log requests blocked, concurrent binding operations blocked, draft save/load passed, real workerd HTTP 200 exact marker (144 ms), draft preview HTTP 201 exact body. Actual diagnostic: no HTTP response, connection failure after 15 ms. Direct curl also failed (exit 7 / HTTP 000).
-- Final executable Windows x64, 15,186,944 bytes (14.48 MiB), SHA256 CC36B73C94599F5482FB3EA5E4105BA4ECF5559F5A9855F5FBCB47783932C9E7.
-- Actual normal native EXE startup in a fresh isolated data directory created SQLite databases and WebView2 environment, then WebView2 process-failure kinds 6/1/0 were recorded. Managed desktop automation reports unusable CODEX_CLI_PATH; an isolated Chromium headless probe also failed at GPU process startup. Do not claim native UI click/renderer validation. No security settings weakened and only the test-owned native smoke process was stopped afterward.
+1. [下载 Windows x64 ZIP](https://github.com/webhuage-debug/cf-workers-workbench/releases/download/v1.0.0/CFWorkersWorkbench-1.0.0-win-x64.zip)，完整解压后运行 `CFWorkersWorkbench.exe`。系统需要 Microsoft Edge WebView2 Runtime。
+2. 打开「部署节点」，连接 Cloudflare 账户。Pages 部署需要所选账户的 Pages 编辑权限。新建 Pages 节点，确认计划并开始部署和实测。
+3. 点击「使用通过线路」，预览并发布本机订阅。只在当前电脑测试时，展开「仅本机使用」复制对应地址。
+4. 想在其他设备使用时，点「开通并发布订阅」，然后把 HTTPS 地址导入客户端并刷新。开通需要 Pages 与 Workers Scripts 编辑权限。在「订阅服务信息」里保存服务地址和管理密钥。
 
-## Remaining live validation
-Use normal Windows desktop/network environment to validate startup and token-free network diagnostic, then a limited API Token entered directly into the app (never chat). Live read-only listing and real isolated create/update/rollback, public endpoint health and cleanup need separate scoped authorization. No real Cloudflare resources have been written by these tests. Do not confuse local workerd and simulated REST tests with live cloud acceptance.
+独立 Workers、自定义域名和批量导出位于「工具 → Workers 节点管理」。线路复测位于顶部导航。
+
+## 支持范围
+
+| 项目 | v1.0.0 |
+| --- | --- |
+| Windows x64 | 提供便携 ZIP，需要 WebView2，程序尚未代码签名 |
+| macOS、Linux | 提供源码和构建流程，原生桌面验收待完成 |
+| 节点协议 | 支持经 WebSocket 和 TLS 承载 TCP 的 VLESS 与 Trojan |
+| 订阅格式 | v2rayN、Mihomo YAML、sing-box JSON。手动导入的链接需匹配支持的转换参数 |
+
+本机订阅依赖工作台运行。跨设备订阅由 Cloudflare Pages 提供入口、Worker 保存已发布版本。订阅地址包含访问凭据，请仅提供给需要使用的设备。
+
+## 从源码构建
+
+项目使用 Go、Wails、React 和 SQLite。Windows 构建需要 Go 1.23+、Node.js 和 PowerShell。
+
+```powershell
+.\Package-Preview.ps1 -OutputDirectory .\artifacts
+```
+
+构建脚本会运行前端、Go 和订阅服务测试，再生成 Windows 便携包。可用 `-WorkerdPath` 指定本机的官方 workerd 运行器，增加 Worker 实机测试。正常启动可读取旧版工作台数据。需要便携模式时使用压缩包中的 `Start-Portable.cmd`。
+
+更多操作见[中文快速指南](packaging/README-zh-CN.txt)和[跨设备订阅部署指南](subscription-worker/README-zh-CN.md)。
