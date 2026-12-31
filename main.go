@@ -49,6 +49,7 @@ type App struct {
 	operationMu  sync.Mutex
 	liveTest     *liveNodeTest
 	pages        pagesWorkflow
+	pagesCleanup pagesCleanupSelection
 	provision    subscriptionProvision
 	updatePath   string
 }

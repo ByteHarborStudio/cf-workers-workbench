@@ -1,4 +1,4 @@
-云线匣 1.0.2 · Windows x64
+云线匣 2.0.0 · Windows x64
 
 1. 将完整 ZIP 解压到可写目录。系统需要 Microsoft Edge WebView2 Runtime。
 2. 双击 Yunxianxia.exe。普通启动沿用原版工作台的用户数据目录

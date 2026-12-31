@@ -40,13 +40,19 @@ type PagesProject struct {
 	Branch            string          `json:"production_branch"`
 	Latest            PagesDeployment `json:"latest_deployment"`
 	Canonical         PagesDeployment `json:"canonical_deployment"`
+	CreatedOn         string          `json:"created_on"`
+	Domains           []string        `json:"domains"`
+	Source            json.RawMessage `json:"source"`
 	DeploymentConfigs struct {
-		Production struct {
-			Services map[string]struct {
-				Service string `json:"service"`
-			} `json:"services"`
-		} `json:"production"`
+		Production pagesDeploymentConfig `json:"production"`
+		Preview    pagesDeploymentConfig `json:"preview"`
 	} `json:"deployment_configs"`
+}
+
+type pagesDeploymentConfig struct {
+	Services map[string]struct {
+		Service string `json:"service"`
+	} `json:"services"`
 }
 
 func (c *Cloud) pagesBase() string { return "/accounts/" + c.account + "/pages/projects" }

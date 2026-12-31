@@ -11,6 +11,7 @@ import SubscriptionWorkspace, {type DraftRequest} from './SubscriptionWorkspace'
 import RecheckWorkspace from './RecheckWorkspace';
 import LiveNodeTest, {useLiveNodeTest} from './LiveNodeTest';
 import PagesWorkspace from './PagesWorkspace';
+import PagesCleanupWorkspace from './PagesCleanupWorkspace';
 import {isSettingsPage, PreferenceLinks, SettingsMenu, SoftwareUpdate} from './SettingsWorkspace';
 import {version} from '../package.json';
 type GoApp = {
@@ -44,7 +45,7 @@ type Account={id:string;name:string};type Session={accounts:Account[];account:Ac
 type Version={id:string;created:string;source:string};type KV={id:string;title:string};
 type Preflight={name:string;exists:boolean;listing_complete:boolean;deployment:{id:string;versions:{id:string;percentage:number|null}[]}|null;versions:Version[];can_deploy:boolean;blockers:string[]};
 type LocalResult={passed:boolean;http_status:number;matched:boolean;duration_ms:number;runtime:string};
-type Page='nodes'|'pages'|'subscriptions'|'recheck'|'account'|'projects'|'resources'|'activity'|'local'|'drafts'|'preferences'|'update';
+type Page='nodes'|'pages'|'pages-cleanup'|'subscriptions'|'recheck'|'account'|'projects'|'resources'|'activity'|'local'|'drafts'|'preferences'|'update';
 type NavigationItem={id:Page;label:string;accessibleLabel?:string;requiresAccount?:boolean};
 const primaryNavigation:NavigationItem[]=[
   {id:'pages',label:'节点',accessibleLabel:'部署节点'},
@@ -59,7 +60,7 @@ const toolsNavigation:NavigationItem[]=[
 function App(){
 const [token,setToken]=useState(''),[session,setSession]=useState<Session>({accounts:[],account:null,revision:0}),[workers,setWorkers]=useState<Worker[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('请先使用受限 API Token 连接。'),[complete,setComplete]=useState(true),[page,setPage]=useState<Page>('pages'),[target,setTarget]=useState(''),[versions,setVersions]=useState<Version[]>([]),[preflight,setPreflight]=useState<Preflight|null>(null),[kv,setKv]=useState<KV[]>([]),[kvComplete,setKvComplete]=useState(true);
 const [runtimePath,setRuntimePath]=useState(''),[localResult,setLocalResult]=useState<LocalResult|null>(null);
-const [returnToWorkspace,setReturnToWorkspace]=useState<'nodes'|'pages'|'subscriptions'|null>(null);
+const [returnToWorkspace,setReturnToWorkspace]=useState<'nodes'|'pages'|'pages-cleanup'|'subscriptions'|null>(null);
 const [subscriptionInput,setSubscriptionInput]=useState('');
 const [subscriptionDraftRequest,setSubscriptionDraftRequest]=useState<DraftRequest>();
 const gate=useMemo(()=>new ActionGate(setBusy),[]);
@@ -108,7 +109,7 @@ function copyActivity(text:string){
   });
 }
 function navigate(id:Page){if(gate.busy)return;if(id!=='account')setReturnToWorkspace(null);setPage(id);if(id==='projects')void run(refreshWorkers);else if(id==='resources')void run(refreshKV);else if(id==='activity')void run(refreshEvents);else if(id==='local')setMessage('本地运行检查无需连接 Cloudflare。');}
-function openWorkspaceAccount(workspace:'nodes'|'pages'|'subscriptions'){if(gate.busy)return;setReturnToWorkspace(workspace);navigate('account');}
+function openWorkspaceAccount(workspace:'nodes'|'pages'|'pages-cleanup'|'subscriptions'){if(gate.busy)return;setReturnToWorkspace(workspace);navigate('account');}
 function openNodeAccount(){openWorkspaceAccount('nodes');}
 function pageButton({id,label,accessibleLabel,requiresAccount}:NavigationItem){
   const active = page===id || id==='pages'&&nodeArea;
@@ -136,7 +137,7 @@ function openPagesSubscriptionDraft(links:string[]){
 }
 if(liveTest?.enabled)return <LiveNodeTest view={liveTest}/>;
 const settingsPage = isSettingsPage(page) ? page : undefined;
-const nodeArea = page==='pages'||page==='nodes';
+const nodeArea = page==='pages'||page==='nodes'||page==='pages-cleanup';
 return <div className="desktop-shell">
 <nav className="sidebar desktop-rail" aria-label="工作台导航">
   <AppBrand subtitle=""/>
@@ -158,7 +159,9 @@ return <div className="desktop-shell">
   <button className="secondary-button index-item" aria-current={page==='pages'?'page':undefined} disabled={busy}
     onClick={()=>navigate('pages')}>{pagesProject||'Pages 节点'}{pagesProject&&<small className="sub">Pages 项目</small>}</button>
   <div ref={setWorkerListTarget}/>
-  <details className="index-projects"><summary>项目与资源</summary>
+  <details className="index-projects" open={page==='pages-cleanup'||undefined}><summary>项目与资源</summary>
+    <button type="button" className="secondary-button index-item" aria-current={page==='pages-cleanup'?'page':undefined}
+      disabled={busy} onClick={()=>navigate('pages-cleanup')}>清理部署</button>
     {toolsNavigation.map(item=><button type="button" className="secondary-button index-item" key={item.id}
       disabled={busy||!!item.requiresAccount&&!session.account} onClick={()=>navigate(item.id)}>{item.label}</button>)}
   </details>
@@ -170,6 +173,8 @@ return <div className="desktop-shell">
   openAccount={openNodeAccount} gate={gate} busy={busy} onAddToSubscription={addToSubscription} openSubscriptions={()=>navigate('subscriptions')}/></div>
 <div hidden={page!=='pages'}><PagesWorkspace key={session.revision} active={nodeArea} accountId={session.account?.id??''}
   onProjectChange={setPagesProject} openAccount={()=>openWorkspaceAccount('pages')} openSubscriptionDraft={openPagesSubscriptionDraft} gate={gate} busy={busy}/></div>
+{page==='pages-cleanup'&&<PagesCleanupWorkspace key={session.revision} accountName={session.account?.name??''}
+  gate={gate} busy={busy} openAccount={()=>openWorkspaceAccount('pages-cleanup')} openDeployment={()=>navigate('pages')}/>}
 <div hidden={page!=='subscriptions'}><SubscriptionWorkspace active={page==='subscriptions'} input={subscriptionInput}
   onInput={setSubscriptionInput} openDraftRequest={subscriptionDraftRequest} gate={gate} busy={busy} accountName={session.account?.name??''}
   accountRevision={session.revision} openAccount={()=>openWorkspaceAccount('subscriptions')}/></div>

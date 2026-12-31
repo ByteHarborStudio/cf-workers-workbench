@@ -1,21 +1,24 @@
 :root {
   font: 14px/1.55 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --canvas: #f4f7fa;
-  --ink: #182634;
-  --muted: #526477;
-  --line: #d4dfe8;
+  --canvas: #f3f8ff;
+  --ink: #213749;
+  --muted: #4e637b;
+  --line: #d5e2f0;
   --surface: #fff;
-  --soft: #eef4f7;
+  --soft: #edf4fd;
+  --soft-hover: #e4eefc;
   --field: #fbfdfe;
-  --accent: #08766a;
-  --accent-hover: #065c53;
+  --accent: #315ea8;
+  --accent-hover: #284e90;
   --accent-ink: #fff;
   --nav: #fff;
-  --nav-text: #34485b;
+  --nav-text: #354e67;
+  --rail: #f7faff;
   --good: #096b58;
   --bad: #973c3e;
   --warning: #805708;
-  --selected: #e4f5f0;
+  --selected: #e0edff;
+  --good-soft: #e4f5f0;
   color: var(--ink);
   background: var(--canvas);
   color-scheme: light;
@@ -108,14 +111,14 @@ small { font-size: 12px; }
   align-items: stretch;
   flex-direction: column;
   padding: 18px 12px 14px;
-  background: var(--soft);
+  background: var(--rail);
   border-right: 1px solid var(--line);
 }
 .desktop-rail .app-brand { margin: 0 3px 20px; }
 .desktop-rail .brand-mark { width: 34px; height: 34px; }
 .desktop-rail button { text-align: start; padding-inline: 13px; }
-.desktop-rail button.active { background: var(--accent); color: var(--accent-ink); }
-.desktop-rail button.active:hover:not(:disabled) { background: var(--accent-hover); }
+.desktop-rail button.active { background: var(--selected); color: var(--accent-hover); }
+.desktop-rail button.active:hover:not(:disabled) { background: var(--soft-hover); }
 .rail-settings { margin-top: auto; }
 .rail-version { padding: 0 13px; }
 .desktop-header {
@@ -181,7 +184,7 @@ small { font-size: 12px; }
 .worker-index-row summary { border-color: transparent; }
 .index-projects { border-top: 1px solid var(--line); margin-top: 14px; padding: 12px 6px 0; }
 .index-projects summary { cursor: pointer; margin-bottom: 6px; }
-.verified-routes { border-color: #b6dcd3; }
+.verified-routes { border-color: #bfd4f2; }
 .verified-routes h2 { color: var(--accent-hover); font-size: 21px; }
 .update-notes, .update-panel .result p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .desktop-workspace main { min-width: 0; }
@@ -234,7 +237,7 @@ button:not(.secondary-button):not(.sidebar button) {
 }
 button:not(.secondary-button):not(.sidebar button):hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.secondary-button { color: var(--ink); background: var(--soft); border-color: var(--line); font-weight: 620; }
-button.secondary-button:hover:not(:disabled) { background: #e2ebf1; }
+button.secondary-button:hover:not(:disabled) { background: var(--soft-hover); }
 button:disabled { opacity: .48; cursor: not-allowed; }
 input:focus-visible, select:focus-visible, button:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 2px solid var(--accent);
@@ -298,6 +301,7 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .workflow-details[open] > summary { margin-bottom: 6px; }
 .inline-check { display: flex; align-items: center; gap: 8px; }
 .inline-check > input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; }
+input[type="checkbox"] { accent-color: var(--accent); }
 .pages-error { margin: 8px 0 0; color: #9c3539; }
 .subscription-next { margin: 10px 0 14px; }
 .subscription-next button + button, .subscription-preview button + button { margin-inline-start: 8px; }
@@ -346,7 +350,7 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .workflow-status dd { margin: 4px 0 0; font-size: 13px; font-weight: 640; overflow-wrap: anywhere; }
 .workflow-status [data-state=good] { color: var(--good); }
 .workflow-status [data-state=bad] { color: var(--bad); }
-.workflow-status [data-state=ready] { color: #235c8b; }
+.workflow-status [data-state=ready] { color: var(--accent-hover); }
 
 .node-module {
   min-width: 0;
@@ -369,7 +373,7 @@ button.confirm-removal:not(.secondary-button):not(.sidebar button):hover:not(:di
 .node-advanced summary { color: var(--muted); cursor: pointer; font-weight: 620; }
 .node-advanced section { margin: 12px 0 0; }
 .probe-result { padding: 7px 9px; border-radius: 6px; color: var(--bad); background: #fcefef; }
-.probe-result[data-passed=true] { color: var(--good); background: var(--selected); }
+.probe-result[data-passed=true] { color: var(--good); background: var(--good-soft); }
 .line-check-heading { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .line-address { font: 13px/1.5 Consolas, 'SFMono-Regular', Menlo, monospace; overflow-wrap: anywhere; }
 .line-check-heading .line-address {
