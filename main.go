@@ -37,21 +37,23 @@ var assets embed.FS
 var appIcon []byte
 
 type App struct {
-	service      *workbench.Service
-	drafts       *draft.Store
-	publishing   *publish.Store
-	subscription *subscription.Service
-	autoCloud    subscription.AutoPublisher
-	recheck      *recheck.Monitor
-	domainPlan   *nodeDomainPlan
-	ctx          context.Context
-	ui           context.Context
-	operationMu  sync.Mutex
-	liveTest     *liveNodeTest
-	pages        pagesWorkflow
-	pagesCleanup pagesCleanupSelection
-	provision    subscriptionProvision
-	updatePath   string
+	credentials     credentialStore
+	rememberedToken string
+	service         *workbench.Service
+	drafts          *draft.Store
+	publishing      *publish.Store
+	subscription    *subscription.Service
+	autoCloud       subscription.AutoPublisher
+	recheck         *recheck.Monitor
+	domainPlan      *nodeDomainPlan
+	ctx             context.Context
+	ui              context.Context
+	operationMu     sync.Mutex
+	liveTest        *liveNodeTest
+	pages           pagesWorkflow
+	pagesCleanup    pagesCleanupSelection
+	provision       subscriptionProvision
+	updatePath      string
 }
 
 // The UI shares a single interaction gate; enforce the same invariant here
@@ -516,6 +518,7 @@ func (a *App) Connect(token string) (workbench.Session, error) {
 		return workbench.Session{}, err
 	}
 	defer done()
+	a.rememberedToken = ""
 	return a.service.Connect(token)
 }
 func (a *App) Disconnect() error {
@@ -524,16 +527,29 @@ func (a *App) Disconnect() error {
 		return err
 	}
 	defer done()
+	if err := a.clearRememberedAccount(); err != nil {
+		return err
+	}
 	a.service.Disconnect()
 	return nil
 }
-func (a *App) SelectAccount(id string) (workbench.Session, error) {
+
+type accountSelection struct {
+	workbench.Session
+	Notice string `json:"notice,omitempty"`
+}
+
+func (a *App) SelectAccount(id string) (accountSelection, error) {
 	done, err := a.begin()
 	if err != nil {
-		return workbench.Session{}, err
+		return accountSelection{}, err
 	}
 	defer done()
-	return a.service.SelectAccount(id)
+	session, err := a.service.SelectAccount(id)
+	if err != nil {
+		return accountSelection{}, err
+	}
+	return accountSelection{Session: session, Notice: a.rememberSelectedAccount(id)}, nil
 }
 func (a *App) ListWorkers() (workbench.WorkerList, error) { return a.service.ListWorkers() }
 func (a *App) ListVersions(name string) ([]workbench.Version, error) {
@@ -595,7 +611,7 @@ func run(live *liveNodeTest) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app := &App{service: workbench.NewService(ctx, workbench.NewClient(), j), drafts: drafts, publishing: publishing,
-		subscription: subs, ctx: ctx, liveTest: live}
+		subscription: subs, ctx: ctx, liveTest: live, credentials: newCredentialStore(data)}
 	monitor, err := recheck.Open(ctx, filepath.Join(data, "recheck.sqlite"), subs.RecheckTargets, app.planSubscriptionRecheck)
 	if err != nil {
 		return err
